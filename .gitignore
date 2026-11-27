@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/
+.env
+.env.*
+node_modules/
+.next/
+dist/
+harness/recordings/

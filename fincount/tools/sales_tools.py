@@ -1,0 +1,378 @@
+"""The functions the agent calls. Each returns a plain dict, which is what ADK hands
+back to the model. Every call is appended to the action log with its duration.
+
+Two things the model cannot do from here:
+1. Write stock or dues without a read-back and a confirmation (commit gate).
+2. Mark its own read-back as spoken. The runtime calls `record_read_back` after the
+   audio for that turn has actually been sent; it is not in `agent_tool_functions()`.
+"""
+
+import time
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timezone
+
+from fincount.domain.lifecycle import assert_commit_gate_open, transition
+from fincount.domain.models import (
+    ActionLogLine,
+    ApprovalStatus,
+    EntryState,
+    OwnerApproval,
+    PaymentMode,
+    SaleEntry,
+)
+from fincount.domain.rules import (
+    decide_credit,
+    find_stock_item,
+    is_duplicate,
+    needs_explicit_confirmation,
+    read_back_phrase,
+)
+from fincount.domain.store import SalesStore
+
+Clock = Callable[[], datetime]
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class SalesTools:
+    def __init__(self, store: SalesStore, clock: Clock = utc_now) -> None:
+        self._store = store
+        self._clock = clock
+
+    def agent_tool_functions(self) -> list[Callable]:
+        """Exactly the functions registered with the ADK agent."""
+        return [
+            self.propose_sale,
+            self.confirm_sale,
+            self.correct_sale,
+            self.check_stock,
+            self.check_buyer_credit,
+            self.flag_incomplete_entry,
+            self.cancel_last_entry,
+            self.generate_day_summary,
+        ]
+
+    # ---- rush mode -------------------------------------------------------------
+
+    def propose_sale(
+        self,
+        buyer_name: str | None = None,
+        fish_name: str | None = None,
+        kilograms: float | None = None,
+        rate_per_kilogram: float | None = None,
+        payment_mode: str | None = None,
+    ) -> dict:
+        """Draft a sale from what the trader said. Touches no stock and no credit.
+        Speak `read_back` word for word, then wait for confirmation."""
+        started = time.perf_counter()
+        entry = SaleEntry(
+            entry_id=uuid.uuid4().hex[:8],
+            created_at=self._clock(),
+            buyer_name=_clean(buyer_name),
+            fish_name=self._canonical_fish_name(fish_name),
+            kilograms=kilograms,
+            rate_per_kilogram=rate_per_kilogram,
+            payment_mode=_parse_payment_mode(payment_mode),
+        )
+        duplicate = is_duplicate(entry, self._store.list_entries())
+        self._store.save_entry(entry)
+        result = {
+            "entry_id": entry.entry_id,
+            "state": entry.state,
+            "read_back": read_back_phrase(entry),
+            "missing_fields": entry.missing_fields(),
+            "possible_duplicate": duplicate,
+            "needs_explicit_confirmation": needs_explicit_confirmation(entry),
+        }
+        self._log("propose_sale", entry.entry_id, result, started)
+        return result
+
+    def record_read_back(self, entry_id: str) -> dict:
+        """Called by the runtime once the read-back audio has been sent. Not a model tool."""
+        started = time.perf_counter()
+        entry = self._require_entry(entry_id)
+        entry = transition(entry, EntryState.READ_BACK, self._clock())
+        self._store.save_entry(entry)
+        result = {"entry_id": entry_id, "state": entry.state}
+        self._log("record_read_back", entry_id, result, started)
+        return result
+
+    def confirm_sale(self, entry_id: str, explicit: bool = False) -> dict:
+        """Confirm after the read-back. `explicit` is true only if the trader said
+        'sari' or similar; silence counts only for cash sales. Commits when allowed,
+        or routes to owner approval or to the incomplete queue."""
+        started = time.perf_counter()
+        entry = self._require_entry(entry_id)
+        outcome = self._route_confirmation(entry, explicit)
+        self._log("confirm_sale", entry_id, outcome, started)
+        return outcome
+
+    def correct_sale(
+        self,
+        entry_id: str,
+        buyer_name: str | None = None,
+        fish_name: str | None = None,
+        kilograms: float | None = None,
+        rate_per_kilogram: float | None = None,
+        payment_mode: str | None = None,
+    ) -> dict:
+        """Apply a spoken correction ('illa, 12 kilo'). Goes back to draft and must be
+        read back again before it can commit."""
+        started = time.perf_counter()
+        entry = self._require_entry(entry_id)
+        patch = {
+            "buyer_name": _clean(buyer_name),
+            "fish_name": self._canonical_fish_name(fish_name),
+            "kilograms": kilograms,
+            "rate_per_kilogram": rate_per_kilogram,
+            "payment_mode": _parse_payment_mode(payment_mode),
+        }
+        changes = {name: value for name, value in patch.items() if value is not None}
+        if entry.state != EntryState.DRAFTED:
+            entry = transition(entry, EntryState.DRAFTED, self._clock())
+        entry = entry.model_copy(update={**changes, "read_back_spoken_at": None, "confirmed_at": None})
+        self._store.save_entry(entry)
+        result = {
+            "entry_id": entry_id,
+            "state": entry.state,
+            "read_back": read_back_phrase(entry),
+            "changed": sorted(changes),
+        }
+        self._log("correct_sale", entry_id, result, started)
+        return result
+
+    def check_stock(self, fish_name: str) -> dict:
+        """How much of a fish is left. Resolves local names and aliases."""
+        started = time.perf_counter()
+        item = find_stock_item(fish_name, self._store.list_stock())
+        if item is None:
+            result = {"found": False, "fish_name": fish_name}
+        else:
+            result = {
+                "found": True,
+                "fish_name": item.fish_name,
+                "kilograms_available": item.kilograms_available,
+            }
+        self._log("check_stock", None, result, started)
+        return result
+
+    def check_buyer_credit(self, buyer_name: str, amount: float) -> dict:
+        """Would this credit sale keep the buyer within their limit?"""
+        started = time.perf_counter()
+        buyer = self._store.get_buyer(buyer_name)
+        if buyer is None:
+            result = {"known_buyer": False, "buyer_name": buyer_name}
+        else:
+            decision = decide_credit(buyer, amount)
+            result = {"known_buyer": True, "buyer_name": buyer.name, **decision.model_dump()}
+        self._log("check_buyer_credit", None, result, started)
+        return result
+
+    def flag_incomplete_entry(self, entry_id: str) -> dict:
+        """Park an entry with missing details for follow-up mode after the rush."""
+        started = time.perf_counter()
+        entry = self._require_entry(entry_id)
+        entry = transition(entry, EntryState.FLAGGED_INCOMPLETE, self._clock())
+        self._store.save_entry(entry)
+        result = {"entry_id": entry_id, "state": entry.state, "missing_fields": entry.missing_fields()}
+        self._log("flag_incomplete_entry", entry_id, result, started)
+        return result
+
+    def cancel_last_entry(self) -> dict:
+        """'Last entry cancel pannu.' Reverses stock and dues if already committed."""
+        started = time.perf_counter()
+        entry = self._store.latest_entry()
+        if entry is None:
+            result = {"cancelled": False, "reason": "no entries today"}
+            self._log("cancel_last_entry", None, result, started)
+            return result
+        if entry.state == EntryState.COMMITTED:
+            self._reverse_commit(entry)
+        entry = transition(entry, EntryState.CANCELLED, self._clock())
+        self._store.save_entry(entry)
+        result = {"cancelled": True, "entry_id": entry.entry_id, "read_back": read_back_phrase(entry)}
+        self._log("cancel_last_entry", entry.entry_id, result, started)
+        return result
+
+    # ---- follow-up mode --------------------------------------------------------
+
+    def list_incomplete_entries(self) -> list[SaleEntry]:
+        return [entry for entry in self._store.list_entries() if entry.state == EntryState.FLAGGED_INCOMPLETE]
+
+    def reopen_entry(self, entry_id: str) -> dict:
+        """Bring a flagged entry back to draft so follow-up mode can complete it."""
+        started = time.perf_counter()
+        entry = transition(self._require_entry(entry_id), EntryState.DRAFTED, self._clock())
+        self._store.save_entry(entry)
+        result = {"entry_id": entry_id, "state": entry.state, "missing_fields": entry.missing_fields()}
+        self._log("reopen_entry", entry_id, result, started)
+        return result
+
+    def generate_day_summary(self) -> dict:
+        """Sales, cash, credit, dues and stock left, for the end-of-rush read-out."""
+        started = time.perf_counter()
+        committed = [entry for entry in self._store.list_entries() if entry.state == EntryState.COMMITTED]
+        cash_total = sum(entry.total_amount() or 0 for entry in committed if not entry.is_credit())
+        credit_total = sum(entry.total_amount() or 0 for entry in committed if entry.is_credit())
+        result = {
+            "entries_committed": len(committed),
+            "cash_total": round(cash_total, 2),
+            "credit_total": round(credit_total, 2),
+            "pending_approvals": len(self._store.list_pending_approvals()),
+            "incomplete_entries": len(self.list_incomplete_entries()),
+            "stock_left": {item.fish_name: item.kilograms_available for item in self._store.list_stock()},
+        }
+        self._log("generate_day_summary", None, result, started)
+        return result
+
+    # ---- owner side ------------------------------------------------------------
+
+    def resolve_owner_approval(self, approval_id: str, approved: bool) -> dict:
+        """Owner taps approve or reject on their phone."""
+        started = time.perf_counter()
+        approval = self._store.get_approval(approval_id)
+        if approval is None:
+            raise KeyError(f"unknown approval {approval_id}")
+        entry = self._require_entry(approval.entry_id)
+        status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
+        approval = approval.model_copy(update={"status": status, "resolved_at": self._clock()})
+        self._store.save_approval(approval)
+        if approved:
+            entry = transition(entry, EntryState.CONFIRMED, self._clock())
+            entry = self._commit(entry)
+        else:
+            entry = transition(entry, EntryState.CANCELLED, self._clock())
+        self._store.save_entry(entry)
+        result = {"approval_id": approval_id, "entry_id": entry.entry_id, "state": entry.state}
+        self._log("resolve_owner_approval", entry.entry_id, result, started)
+        return result
+
+    # ---- internals -------------------------------------------------------------
+
+    def _route_confirmation(self, entry: SaleEntry, explicit: bool) -> dict:
+        if not entry.is_complete():
+            entry = transition(entry, EntryState.FLAGGED_INCOMPLETE, self._clock())
+            self._store.save_entry(entry)
+            return {"entry_id": entry.entry_id, "state": entry.state, "missing_fields": entry.missing_fields()}
+        if needs_explicit_confirmation(entry) and not explicit:
+            return {
+                "entry_id": entry.entry_id,
+                "state": entry.state,
+                "committed": False,
+                "reason": "credit sale needs a spoken confirmation",
+            }
+        if entry.is_credit():
+            held = self._hold_if_over_limit(entry)
+            if held is not None:
+                return held
+        entry = transition(entry, EntryState.CONFIRMED, self._clock())
+        entry = self._commit(entry)
+        self._store.save_entry(entry)
+        return {"entry_id": entry.entry_id, "state": entry.state, "committed": True}
+
+    def _hold_if_over_limit(self, entry: SaleEntry) -> dict | None:
+        buyer = self._store.get_buyer(entry.buyer_name or "")
+        amount = entry.total_amount() or 0.0
+        if buyer is None:
+            return None
+        decision = decide_credit(buyer, amount)
+        if decision.within_limit:
+            return None
+        approval = OwnerApproval(
+            approval_id=uuid.uuid4().hex[:8],
+            entry_id=entry.entry_id,
+            buyer_name=buyer.name,
+            amount=amount,
+            projected_dues=decision.projected_dues,
+            credit_limit=buyer.credit_limit,
+            requested_at=self._clock(),
+        )
+        self._store.save_approval(approval)
+        entry = transition(entry, EntryState.HELD_FOR_APPROVAL, self._clock())
+        entry = entry.model_copy(update={"approval_id": approval.approval_id})
+        self._store.save_entry(entry)
+        return {
+            "entry_id": entry.entry_id,
+            "state": entry.state,
+            "committed": False,
+            "approval_id": approval.approval_id,
+            "over_limit_by": -decision.headroom_after,
+        }
+
+    def _commit(self, entry: SaleEntry) -> SaleEntry:
+        """The only path that writes stock and dues."""
+        assert_commit_gate_open(entry)
+        self._adjust_stock(entry, sign=-1)
+        self._adjust_dues(entry, sign=+1)
+        return transition(entry, EntryState.COMMITTED, self._clock())
+
+    def _reverse_commit(self, entry: SaleEntry) -> None:
+        self._adjust_stock(entry, sign=+1)
+        self._adjust_dues(entry, sign=-1)
+
+    def _adjust_stock(self, entry: SaleEntry, sign: int) -> None:
+        item = find_stock_item(entry.fish_name or "", self._store.list_stock())
+        if item is None:
+            return
+        kilograms = item.kilograms_available + sign * (entry.kilograms or 0)
+        self._store.save_stock_item(item.model_copy(update={"kilograms_available": round(kilograms, 3)}))
+
+    def _adjust_dues(self, entry: SaleEntry, sign: int) -> None:
+        if not entry.is_credit():
+            return
+        buyer = self._store.get_buyer(entry.buyer_name or "")
+        if buyer is None:
+            return
+        dues = buyer.outstanding_dues + sign * (entry.total_amount() or 0)
+        self._store.save_buyer(buyer.model_copy(update={"outstanding_dues": round(dues, 2)}))
+
+    def _canonical_fish_name(self, spoken_name: str | None) -> str | None:
+        cleaned = _clean(spoken_name)
+        if cleaned is None:
+            return None
+        item = find_stock_item(cleaned, self._store.list_stock())
+        if item is None:
+            return cleaned
+        return item.fish_name
+
+    def _require_entry(self, entry_id: str) -> SaleEntry:
+        entry = self._store.get_entry(entry_id)
+        if entry is None:
+            raise KeyError(f"unknown entry {entry_id}")
+        return entry
+
+    def _log(self, action: str, entry_id: str | None, details: dict, started: float) -> None:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        line = ActionLogLine(
+            at=self._clock(),
+            action=action,
+            entry_id=entry_id,
+            details=details,
+            duration_milliseconds=elapsed,
+        )
+        self._store.log_action(line)
+
+
+def _clean(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    return stripped
+
+
+def _parse_payment_mode(value: str | None) -> PaymentMode | None:
+    if value is None:
+        return None
+    lowered = value.strip().lower()
+    credit_words = {"credit", "kadan", "udhaar", "udhar", "baaki"}
+    cash_words = {"cash", "rokkam", "nagad", "paisa"}
+    if lowered in credit_words:
+        return PaymentMode.CREDIT
+    if lowered in cash_words:
+        return PaymentMode.CASH
+    return None

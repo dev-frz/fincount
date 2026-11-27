@@ -1,0 +1,24 @@
+[project]
+name = "fincount"
+version = "0.1.0"
+description = "Voice sales capture for wholesale fish traders: business core, tools and tests"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+agent = [
+    "google-adk",
+    "google-genai",
+    "fastapi",
+    "uvicorn[standard]",
+    "google-cloud-firestore",
+]
+dev = [
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
