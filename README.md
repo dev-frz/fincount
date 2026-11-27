@@ -44,13 +44,26 @@ fincount/tools/sales_tools.py  the functions the agent calls, each logged with i
 tests/                         30 tests, run in well under a second
 ```
 
+## First live test
+
+```bash
+pip install -e ".[agent,dev]"
+cp .env.example .env   # fill in your project id
+set -a; source .env; set +a
+gcloud auth application-default login
+ffmpeg -i my_recording.m4a -ac 1 -ar 16000 -sample_fmt s16 recordings/selvi_sankara.wav
+python scripts/stream_wav.py recordings/selvi_sankara.wav --then-say sari --save-reply reply.wav
+```
+
+The script streams the recording into the live agent, prints what the model heard,
+every tool call and result, what it said back, and the latency from end of audio
+to first reply audio. `fincount/agent/read_back_observer.py` watches the event
+stream and records the read-back only after the model actually produced output.
+
 ## Next
 
-1. `fincount/agent/`: ADK agent with `tools.agent_tool_functions()`, a system prompt
-   that speaks `read_back` word for word, and an after-model callback that calls
-   `record_read_back`.
-2. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.
-3. `fincount/api/`: FastAPI app on Cloud Run with the WebSocket for the PWA and the
+1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.
+2. `fincount/api/`: FastAPI app on Cloud Run with the WebSocket for the PWA and the
    owner approval endpoint.
-4. `harness/`: play recorded WAVs with market noise into the Live session, report
-   p50 and p95 latency and field accuracy.
+3. `harness/`: replay many recordings with market noise, report p50 and p95
+   latency and field accuracy.

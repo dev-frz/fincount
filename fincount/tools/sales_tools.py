@@ -66,7 +66,16 @@ class SalesTools:
         payment_mode: str | None = None,
     ) -> dict:
         """Draft a sale from what the trader said. Touches no stock and no credit.
-        Speak `read_back` word for word, then wait for confirmation."""
+        Speak `read_back` word for word, then wait for confirmation.
+
+        Args:
+            buyer_name: the buyer as the trader said it, e.g. "Selvi" or "Selvi akka".
+            fish_name: the fish as the trader said it, local name is fine, e.g. "sankara".
+            kilograms: weight sold in kilograms.
+            rate_per_kilogram: price per kilogram in rupees.
+            payment_mode: "credit" if the trader said kadan, credit, udhaar or baaki;
+                "cash" if they said rokkam, cash or nagad. Omit if not said.
+        """
         started = time.perf_counter()
         entry = SaleEntry(
             entry_id=uuid.uuid4().hex[:8],
@@ -101,9 +110,15 @@ class SalesTools:
         return result
 
     def confirm_sale(self, entry_id: str, explicit: bool = False) -> dict:
-        """Confirm after the read-back. `explicit` is true only if the trader said
-        'sari' or similar; silence counts only for cash sales. Commits when allowed,
-        or routes to owner approval or to the incomplete queue."""
+        """Confirm after the read-back. Commits when allowed, or routes to owner
+        approval or to the incomplete queue.
+
+        Args:
+            entry_id: the entry_id returned by propose_sale.
+            explicit: true only if the trader actually said sari, seri, ok, correct,
+                haan or theek hai. False when confirming by silence or by moving on
+                to the next sale; silence confirms cash sales only.
+        """
         started = time.perf_counter()
         entry = self._require_entry(entry_id)
         outcome = self._route_confirmation(entry, explicit)
@@ -120,7 +135,16 @@ class SalesTools:
         payment_mode: str | None = None,
     ) -> dict:
         """Apply a spoken correction ('illa, 12 kilo'). Goes back to draft and must be
-        read back again before it can commit."""
+        read back again before it can commit.
+
+        Args:
+            entry_id: the entry being corrected, normally the latest one.
+            buyer_name: new buyer, only if the trader corrected it.
+            fish_name: new fish, only if corrected.
+            kilograms: new weight, only if corrected.
+            rate_per_kilogram: new rate, only if corrected.
+            payment_mode: "credit" or "cash", only if corrected.
+        """
         started = time.perf_counter()
         entry = self._require_entry(entry_id)
         patch = {
@@ -145,7 +169,11 @@ class SalesTools:
         return result
 
     def check_stock(self, fish_name: str) -> dict:
-        """How much of a fish is left. Resolves local names and aliases."""
+        """How much of a fish is left. Resolves local names and aliases.
+
+        Args:
+            fish_name: the fish as the trader said it.
+        """
         started = time.perf_counter()
         item = find_stock_item(fish_name, self._store.list_stock())
         if item is None:
@@ -160,7 +188,12 @@ class SalesTools:
         return result
 
     def check_buyer_credit(self, buyer_name: str, amount: float) -> dict:
-        """Would this credit sale keep the buyer within their limit?"""
+        """Would this credit sale keep the buyer within their limit?
+
+        Args:
+            buyer_name: the buyer as the trader said it.
+            amount: the sale value in rupees, kilograms times rate.
+        """
         started = time.perf_counter()
         buyer = self._store.get_buyer(buyer_name)
         if buyer is None:
@@ -172,7 +205,11 @@ class SalesTools:
         return result
 
     def flag_incomplete_entry(self, entry_id: str) -> dict:
-        """Park an entry with missing details for follow-up mode after the rush."""
+        """Park an entry with missing details for follow-up mode after the rush.
+
+        Args:
+            entry_id: the entry to park.
+        """
         started = time.perf_counter()
         entry = self._require_entry(entry_id)
         entry = transition(entry, EntryState.FLAGGED_INCOMPLETE, self._clock())
