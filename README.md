@@ -1,5 +1,7 @@
 # FinCount
 
+[![tests](https://github.com/dev-frz/fincount/actions/workflows/tests.yml/badge.svg)](https://github.com/dev-frz/fincount/actions/workflows/tests.yml)
+
 Voice sales capture for wholesale fish traders. This package holds the parts that
 need no microphone and no credits: the entry lifecycle, business rules, the agent's
 tools and their tests. The ADK agent, the FastAPI server and the Next.js PWA plug
