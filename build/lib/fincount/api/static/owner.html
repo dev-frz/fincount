@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinCount owner</title>
+<style>
+  :root { --bg:#0e1116; --panel:#171c24; --line:#2a313c; --text:#e8edf3; --muted:#8a96a6; --accent:#2bb673; --bad:#e05a5a; --hold:#4f8ff7; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; } header a { color:var(--muted); font-size:13px; text-decoration:none; }
+  main { padding:12px 16px 40px; max-width:720px; margin:0 auto; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .tile { flex:1; min-width:120px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .tile .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .tile .value { font-size:24px; font-weight:600; }
+  h2 { font-size:14px; color:var(--muted); margin:18px 0 8px; font-weight:500; }
+  .approval { background:var(--panel); border:1px solid var(--hold); border-radius:12px; padding:12px; margin-bottom:10px; }
+  .approval .amount { font-size:20px; font-weight:600; }
+  .approval .why { color:var(--muted); font-size:13px; margin:4px 0 10px; }
+  .approval button { border:0; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:600; color:#fff; margin-right:8px; }
+  .approve { background:var(--accent); color:#06120b !important; } .reject { background:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:14px; } th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .empty { color:var(--muted); font-size:14px; }
+  .reset { float:right; background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:4px 10px; font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>FinCount · owner</h1><a href="/">← trader</a></header>
+<main>
+  <div class="row">
+    <div class="tile"><div class="label">sales</div><div class="value" id="sales">0</div></div>
+    <div class="tile"><div class="label">cash ₹</div><div class="value" id="cash">0</div></div>
+    <div class="tile"><div class="label">credit ₹</div><div class="value" id="credit">0</div></div>
+    <div class="tile"><div class="label">to follow up</div><div class="value" id="incomplete">0</div></div>
+  </div>
+  <h2>needs your approval <button class="reset" id="reset">reset demo</button></h2>
+  <div id="approvals" class="empty">nothing pending</div>
+  <h2>today's entries</h2>
+  <table><thead><tr><th>buyer</th><th>fish</th><th>kg</th><th>rate</th><th>₹</th><th>pay</th><th>state</th></tr></thead><tbody id="entries"></tbody></table>
+  <h2>stock left</h2>
+  <table><tbody id="stock"></tbody></table>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+async function refresh() {
+  const [summary, approvals, entries] = await Promise.all(["/api/summary", "/api/approvals", "/api/entries"].map(url => fetch(url).then(r => r.json())));
+  $("sales").textContent = summary.entries_committed; $("cash").textContent = summary.cash_total;
+  $("credit").textContent = summary.credit_total; $("incomplete").textContent = summary.incomplete_entries;
+  $("stock").innerHTML = Object.entries(summary.stock_left).map(([fish, kg]) => `<tr><td>${fish}</td><td>${kg} kg</td></tr>`).join("");
+  $("approvals").className = approvals.length ? "" : "empty";
+  $("approvals").innerHTML = approvals.length ? approvals.map(a => `<div class="approval">
+      <div class="amount">${a.buyer_name} · ₹${a.amount}</div>
+      <div class="why">dues would become ₹${a.projected_dues}, limit ₹${a.credit_limit}</div>
+      <button class="approve" onclick="decide('${a.approval_id}', true)">approve</button>
+      <button class="reject" onclick="decide('${a.approval_id}', false)">reject</button></div>`).join("") : "nothing pending";
+  $("entries").innerHTML = entries.slice().reverse().map(e => `<tr><td>${e.buyer_name ?? "?"}</td><td>${e.fish_name ?? "?"}</td><td>${e.kilograms ?? "?"}</td>
+      <td>${e.rate_per_kilogram ?? "?"}</td><td>${e.total_amount ?? "?"}</td><td>${e.payment_mode ?? "?"}</td><td>${e.state.replace(/_/g, " ")}</td></tr>`).join("");
+}
+async function decide(id, approved) {
+  await fetch(`/api/approvals/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approved }) });
+  refresh();
+}
+$("reset").onclick = async () => { if (confirm("Clear all demo entries?")) { await fetch("/api/reset", { method: "POST" }); refresh(); } };
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

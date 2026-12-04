@@ -60,10 +60,37 @@ every tool call and result, what it said back, and the latency from end of audio
 to first reply audio. `fincount/agent/read_back_observer.py` watches the event
 stream and records the read-back only after the model actually produced output.
 
+## Run the web app locally
+
+```bash
+set -a; source .env; set +a
+uvicorn fincount.api.app:app --reload --port 8080
+```
+
+Open http://localhost:8080 on the trader side (hold the button and speak) and
+http://localhost:8080/owner on the owner side. The microphone needs `localhost`
+or HTTPS, so on a phone use the Cloud Run URL.
+
+## Deploy to Cloud Run
+
+From the Cloud Run console: Create service, "Continuously deploy from a
+repository", connect `dev-frz/fincount`, build type Dockerfile, region
+`us-central1`, allow unauthenticated invocations, and set these variables:
+
+```
+GOOGLE_GENAI_USE_VERTEXAI=TRUE
+GOOGLE_CLOUD_PROJECT=<project id>
+GOOGLE_CLOUD_LOCATION=us-central1
+FINCOUNT_LIVE_MODEL=<verified live model id>
+```
+
+Give the service's runtime service account the Vertex AI User role. Session
+affinity on, minimum instances 1 for the demo so the first call is not a cold
+start. The prototype keeps sales in memory per instance; Firestore is the next
+step.
+
 ## Next
 
 1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.
-2. `fincount/api/`: FastAPI app on Cloud Run with the WebSocket for the PWA and the
-   owner approval endpoint.
-3. `harness/`: replay many recordings with market noise, report p50 and p95
+2. `harness/`: replay many recordings with market noise, report p50 and p95
    latency and field accuracy.

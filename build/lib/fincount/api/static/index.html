@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FinCount</title>
+<style>
+  :root { --bg:#0e1116; --panel:#171c24; --line:#2a313c; --text:#e8edf3; --muted:#8a96a6;
+          --accent:#2bb673; --warn:#e0a526; --bad:#e05a5a; --hold:#4f8ff7; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; }
+  header a { color:var(--muted); font-size:13px; text-decoration:none; }
+  main { padding:12px 16px 120px; max-width:720px; margin:0 auto; }
+  .row { display:flex; gap:10px; align-items:stretch; }
+  .tile { flex:1; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .tile .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .tile .value { font-size:26px; font-weight:600; margin-top:2px; }
+  .status { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--bad); margin-right:6px; }
+  .status.on { background:var(--accent); }
+  .transcript { margin-top:12px; }
+  .transcript .line { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-top:8px; min-height:44px; }
+  .transcript .who { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:999px; background:var(--line); white-space:nowrap; }
+  .badge.committed { background:var(--accent); color:#06120b; }
+  .badge.held_for_approval { background:var(--hold); color:#04101f; }
+  .badge.flagged_incomplete { background:var(--warn); color:#1a1200; }
+  .badge.cancelled { background:var(--bad); color:#fff; }
+  .log { margin-top:12px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; color:var(--muted); max-height:180px; overflow:auto; }
+  .log div { padding:2px 0; border-bottom:1px dashed var(--line); }
+  footer { position:fixed; bottom:0; left:0; right:0; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:linear-gradient(transparent, var(--bg) 30%); }
+  .controls { display:flex; gap:10px; max-width:720px; margin:0 auto; }
+  button { border:0; border-radius:14px; font-size:16px; font-weight:600; padding:16px; color:#fff; background:var(--line); touch-action:none; user-select:none; -webkit-user-select:none; }
+  #talk { flex:2; background:var(--accent); color:#06120b; font-size:20px; }
+  #talk.live { background:#ff5a5a; color:#fff; }
+  #sari { background:#2f6b4f; }
+  #illa { background:#6b2f2f; }
+  h2 { font-size:14px; color:var(--muted); margin:16px 0 0; font-weight:500; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="status" class="status"></span>FinCount</h1>
+  <a href="/owner">owner →</a>
+</header>
+<main>
+  <div class="row">
+    <div class="tile"><div class="label">reply latency</div><div class="value" id="latency">–</div></div>
+    <div class="tile"><div class="label">entries</div><div class="value" id="count">0</div></div>
+    <div class="tile"><div class="label">last tool</div><div class="value" id="lasttool" style="font-size:15px">–</div></div>
+  </div>
+  <div class="transcript">
+    <div class="line"><div class="who">heard</div><div id="heard">hold the button and speak</div></div>
+    <div class="line"><div class="who">said</div><div id="said">–</div></div>
+  </div>
+  <h2>today</h2>
+  <table><thead><tr><th>buyer</th><th>fish</th><th>kg</th><th>rate</th><th>pay</th><th>state</th></tr></thead><tbody id="entries"></tbody></table>
+  <h2>action log</h2>
+  <div class="log" id="log"></div>
+</main>
+<footer>
+  <div class="controls">
+    <button id="illa">illa</button>
+    <button id="talk">hold to talk</button>
+    <button id="sari">sari</button>
+  </div>
+</footer>
+<script>
+const INPUT_RATE = 16000, OUTPUT_RATE = 24000, CHUNK_MS = 100;
+let socket, audioContext, mediaStream, processor, source, sending = false, playhead = 0;
+const $ = id => document.getElementById(id);
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  socket = new WebSocket(`${scheme}://${location.host}/ws/trader`);
+  socket.binaryType = "arraybuffer";
+  socket.onopen = () => { $("status").classList.add("on"); log("connected"); };
+  socket.onclose = () => { $("status").classList.remove("on"); log("disconnected, retrying"); setTimeout(connect, 1500); };
+  socket.onmessage = event => event.data instanceof ArrayBuffer ? play(event.data) : handle(JSON.parse(event.data));
+}
+
+function handle(message) {
+  switch (message.type) {
+    case "heard": $("heard").textContent = message.text; break;
+    case "said": $("said").textContent = message.text; break;
+    case "tool_call": $("lasttool").textContent = message.name; log(`${message.name}(${short(message.args)})`); break;
+    case "tool_result": log(`→ ${short(message.result)}`); break;
+    case "read_back_recorded": log(`read-back recorded for ${message.entry_id}`); break;
+    case "silence_confirmed": log(`silence confirmed ${message.result.entry_id}: ${message.result.state}`); break;
+    case "entries": render(message.entries); break;
+    case "interrupted": log("interrupted"); break;
+    case "turn_complete": if (message.latency_ms != null) $("latency").textContent = `${message.latency_ms} ms`; break;
+  }
+}
+
+function render(entries) {
+  $("count").textContent = entries.length;
+  $("entries").innerHTML = entries.slice().reverse().map(entry => `<tr>
+    <td>${entry.buyer_name ?? "?"}</td><td>${entry.fish_name ?? "?"}</td><td>${entry.kilograms ?? "?"}</td>
+    <td>${entry.rate_per_kilogram ?? "?"}</td><td>${entry.payment_mode ?? "?"}</td>
+    <td><span class="badge ${entry.state}">${entry.state.replace(/_/g, " ")}</span></td></tr>`).join("");
+}
+
+function log(text) {
+  const line = document.createElement("div");
+  line.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  $("log").prepend(line);
+}
+const short = object => JSON.stringify(object).slice(0, 90);
+
+async function ensureAudio() {
+  if (audioContext) return;
+  audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  source = audioContext.createMediaStreamSource(mediaStream);
+  processor = audioContext.createScriptProcessor(4096, 1, 1);
+  processor.onaudioprocess = event => { if (sending) socket.send(downsample(event.inputBuffer.getChannelData(0), audioContext.sampleRate)); };
+  source.connect(processor); processor.connect(audioContext.destination);
+}
+
+function downsample(samples, fromRate) {
+  const ratio = fromRate / INPUT_RATE, length = Math.floor(samples.length / ratio), out = new Int16Array(length);
+  for (let i = 0; i < length; i++) {
+    const start = Math.floor(i * ratio), end = Math.floor((i + 1) * ratio);
+    let sum = 0; for (let j = start; j < end; j++) sum += samples[j];
+    const value = Math.max(-1, Math.min(1, sum / (end - start)));
+    out[i] = value < 0 ? value * 0x8000 : value * 0x7fff;
+  }
+  return out.buffer;
+}
+
+function play(buffer) {
+  const pcm = new Int16Array(buffer), floats = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) floats[i] = pcm[i] / 0x8000;
+  const audio = audioContext.createBuffer(1, floats.length, OUTPUT_RATE);
+  audio.getChannelData(0).set(floats);
+  const node = audioContext.createBufferSource();
+  node.buffer = audio; node.connect(audioContext.destination);
+  playhead = Math.max(playhead, audioContext.currentTime + 0.05);
+  node.start(playhead); playhead += audio.duration;
+}
+
+async function startTalking(event) {
+  event.preventDefault();
+  await ensureAudio(); await audioContext.resume();
+  sending = true; $("talk").classList.add("live"); $("talk").textContent = "listening…";
+}
+function stopTalking(event) {
+  event.preventDefault();
+  if (!sending) return;
+  sending = false; $("talk").classList.remove("live"); $("talk").textContent = "hold to talk";
+  socket.send(JSON.stringify({ type: "end" }));
+}
+function say(text) { socket.send(JSON.stringify({ type: "text", text })); log(`trader: ${text}`); }
+
+const talk = $("talk");
+talk.addEventListener("pointerdown", startTalking);
+["pointerup", "pointercancel", "pointerleave"].forEach(name => talk.addEventListener(name, stopTalking));
+$("sari").onclick = () => say("sari");
+$("illa").onclick = () => say("illa");
+connect();
+fetch("/api/entries").then(response => response.json()).then(render);
+</script>
+</body>
+</html>

@@ -1,0 +1,234 @@
+"""FastAPI app: the trader page and its live WebSocket, the owner page and its
+approval endpoints, and a JSON view of entries and the action log.
+
+One process holds one store (in memory for the prototype), so the trader's
+phone and the owner's phone see the same sales. Each WebSocket connection gets
+its own ADK live session."""
+
+import asyncio
+import json
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from google.adk.agents.live_request_queue import LiveRequestQueue
+from google.adk.runners import InMemoryRunner
+from google.genai import types
+from pydantic import BaseModel
+
+from fincount.agent.agent import INPUT_AUDIO_MIME_TYPE, build_agent, build_run_config
+from fincount.agent.read_back_observer import ReadBackObserver
+from fincount.api.live_bridge import TurnClock, translate
+from fincount.domain.models import Buyer, EntryState, StockItem
+from fincount.domain.rules import needs_explicit_confirmation
+from fincount.domain.store import InMemoryStore
+from fincount.tools.sales_tools import SalesTools
+
+STATIC = Path(__file__).parent / "static"
+APP_NAME = "fincount"
+SILENCE_CONFIRM_SECONDS = 3.0
+
+
+def seeded_store() -> InMemoryStore:
+    store = InMemoryStore()
+    store.save_buyer(Buyer(name="Selvi", credit_limit=5000, outstanding_dues=1000))
+    store.save_buyer(Buyer(name="Kumar", credit_limit=2000, outstanding_dues=1900))
+    store.save_buyer(Buyer(name="Raja", credit_limit=10000, outstanding_dues=0))
+    store.save_stock_item(StockItem(fish_name="sankara", kilograms_available=100, aliases=["sangara", "red snapper"]))
+    store.save_stock_item(StockItem(fish_name="vanjaram", kilograms_available=40, aliases=["seer fish", "vanjiram"]))
+    store.save_stock_item(StockItem(fish_name="vaaval", kilograms_available=25, aliases=["pomfret", "vavval"]))
+    store.save_stock_item(StockItem(fish_name="nethili", kilograms_available=60, aliases=["anchovy"]))
+    return store
+
+
+class AppState:
+    def __init__(self) -> None:
+        self.store = seeded_store()
+        self.tools = SalesTools(self.store)
+        self.runner = InMemoryRunner(agent=build_agent(self.tools), app_name=APP_NAME)
+
+
+state = AppState()
+app = FastAPI(title="FinCount")
+
+
+def reset_state() -> None:
+    """Used by tests and by the demo reset button."""
+    global state
+    state = AppState()
+
+
+# ---- pages -------------------------------------------------------------------
+
+
+@app.get("/")
+def trader_page() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/owner")
+def owner_page() -> FileResponse:
+    return FileResponse(STATIC / "owner.html")
+
+
+@app.get("/healthz")
+def health() -> dict:
+    return {"ok": True}
+
+
+# ---- json --------------------------------------------------------------------
+
+
+@app.get("/api/entries")
+def entries() -> list[dict]:
+    return [_entry_view(entry) for entry in state.store.list_entries()]
+
+
+@app.get("/api/actions")
+def actions() -> list[dict]:
+    return [line.model_dump(mode="json") for line in state.store.list_actions()]
+
+
+@app.get("/api/approvals")
+def pending_approvals() -> list[dict]:
+    return [approval.model_dump(mode="json") for approval in state.store.list_pending_approvals()]
+
+
+@app.get("/api/summary")
+def summary() -> dict:
+    return state.tools.generate_day_summary()
+
+
+class ApprovalDecision(BaseModel):
+    approved: bool
+
+
+@app.post("/api/approvals/{approval_id}")
+def resolve_approval(approval_id: str, decision: ApprovalDecision) -> dict:
+    try:
+        return state.tools.resolve_owner_approval(approval_id, decision.approved)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/api/reset")
+def reset() -> dict:
+    reset_state()
+    return {"ok": True}
+
+
+def _entry_view(entry) -> dict:
+    view = entry.model_dump(mode="json")
+    view["total_amount"] = entry.total_amount()
+    view["missing_fields"] = entry.missing_fields()
+    return view
+
+
+# ---- live socket -------------------------------------------------------------
+
+
+class SilenceConfirmer:
+    """Cash sales confirm after a short silence following the read-back. Any new
+    audio from the trader cancels the timer, so a correction always wins."""
+
+    def __init__(self, tools: SalesTools, socket: WebSocket) -> None:
+        self._tools = tools
+        self._socket = socket
+        self._task: asyncio.Task | None = None
+
+    def arm(self, entry_id: str) -> None:
+        self.disarm()
+        entry = state.store.get_entry(entry_id)
+        if entry is None or needs_explicit_confirmation(entry):
+            return
+        self._task = asyncio.create_task(self._confirm_after_silence(entry_id))
+
+    def disarm(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
+    async def _confirm_after_silence(self, entry_id: str) -> None:
+        await asyncio.sleep(SILENCE_CONFIRM_SECONDS)
+        entry = state.store.get_entry(entry_id)
+        if entry is None or entry.state != EntryState.READ_BACK:
+            return
+        result = self._tools.confirm_sale(entry_id, explicit=False)
+        await self._socket.send_json({"type": "silence_confirmed", "result": result})
+        await self._socket.send_json({"type": "entries", "entries": entries()})
+
+
+@app.websocket("/ws/trader")
+async def trader_socket(socket: WebSocket) -> None:
+    await socket.accept()
+    session = await state.runner.session_service.create_session(app_name=APP_NAME, user_id="trader")
+    queue = LiveRequestQueue()
+    silence = SilenceConfirmer(state.tools, socket)
+    events = state.runner.run_live(
+        user_id="trader",
+        session_id=session.id,
+        live_request_queue=queue,
+        run_config=build_run_config(),
+    )
+    client_task = asyncio.create_task(_pump_client(socket, queue, silence))
+    model_task = asyncio.create_task(_pump_model(socket, events, silence))
+    done, pending = await asyncio.wait({client_task, model_task}, return_when=asyncio.FIRST_COMPLETED)
+    for task in pending:
+        task.cancel()
+    silence.disarm()
+    queue.close()
+    for task in done:
+        _log_task_error(task)
+
+
+async def _pump_client(socket: WebSocket, queue: LiveRequestQueue, silence: SilenceConfirmer) -> None:
+    try:
+        while True:
+            message = await socket.receive()
+            if message.get("type") == "websocket.disconnect":
+                return
+            if message.get("bytes"):
+                silence.disarm()
+                queue.send_realtime(types.Blob(data=message["bytes"], mime_type=INPUT_AUDIO_MIME_TYPE))
+                continue
+            if message.get("text"):
+                _handle_text_message(json.loads(message["text"]), queue)
+    except WebSocketDisconnect:
+        return
+
+
+def _handle_text_message(payload: dict, queue: LiveRequestQueue) -> None:
+    kind = payload.get("type")
+    if kind == "end":
+        queue.send_audio_stream_end()
+    if kind == "text" and payload.get("text"):
+        queue.send_content(types.Content(role="user", parts=[types.Part(text=payload["text"])]))
+
+
+async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer) -> None:
+    observer = ReadBackObserver(state.tools)
+    clock = TurnClock()
+    async for event in events:
+        for message in translate(event, clock):
+            await _send(socket, message)
+        recorded = observer.observe(event)
+        if recorded:
+            await socket.send_json({"type": "read_back_recorded", "entry_id": recorded})
+            silence.arm(recorded)
+        if event.get_function_responses():
+            await socket.send_json({"type": "entries", "entries": entries()})
+
+
+async def _send(socket: WebSocket, message: dict | bytes) -> None:
+    if isinstance(message, bytes):
+        await socket.send_bytes(message)
+        return
+    await socket.send_json(message)
+
+
+def _log_task_error(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        print(f"live socket ended with {type(error).__name__}: {error}")

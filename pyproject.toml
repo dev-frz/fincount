@@ -21,6 +21,12 @@ dev = [
     "google-genai",
 ]
 
+[tool.setuptools.packages.find]
+include = ["fincount*"]
+
+[tool.setuptools.package-data]
+fincount = ["api/static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
