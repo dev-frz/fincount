@@ -7,6 +7,12 @@ need no microphone and no credits: the entry lifecycle, business rules, the agen
 tools and their tests. The ADK agent, the FastAPI server and the Next.js PWA plug
 in around it.
 
+## Docs
+
+- [Architecture](docs/architecture.md): components and regions, the per-entry sequence, the commit gate, data model, tool contracts, latency budget
+- [Latency and noise results](docs/latency-and-noise.md): real Tamil clips under real market noise at 20, 10 and 0 dB
+- [Unit economics](docs/unit-economics.md): per-entry and per-morning cost, why hold-to-talk, margin at 999 rupees a month
+
 ## Run the tests
 
 ```bash
