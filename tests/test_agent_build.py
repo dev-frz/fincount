@@ -1,7 +1,7 @@
 from google.adk.agents.run_config import StreamingMode
 
-from fincount.agent.agent import build_agent, build_run_config
-from fincount.agent.prompt import RUSH_MODE_INSTRUCTION
+from fincount.agent.agent import build_agent, build_run_config, normalize_language
+from fincount.agent.prompt import RUSH_MODE_INSTRUCTION, rush_mode_instruction
 
 
 def test_agent_exposes_only_the_rush_tools(tools):
@@ -24,3 +24,12 @@ def test_run_config_pins_the_voice_to_tamil_by_default():
     assert build_run_config().speech_config.language_code == "ta-IN"
     assert build_run_config("hi-IN").speech_config.language_code == "hi-IN"
     assert build_run_config().speech_config.voice_config.prebuilt_voice_config.voice_name
+
+
+def test_prompt_and_voice_follow_the_trader_language(tools):
+    assert "Hindi" in rush_mode_instruction("hi") and "Tamil" not in rush_mode_instruction("hi").split("Fish names")[0]
+    assert "propose_sale" in rush_mode_instruction("en")
+    assert build_agent(tools, model="m", language="hi").instruction == rush_mode_instruction("hi")
+    assert build_run_config(language="hi").speech_config.language_code == "hi-IN"
+    assert build_run_config(language="en").speech_config.language_code == "en-IN"
+    assert normalize_language("fr") == "ta" and normalize_language(None) == "ta"

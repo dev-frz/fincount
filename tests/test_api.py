@@ -59,3 +59,19 @@ def test_reset_clears_entries(client):
     client.post("/api/reset")
     assert client.get("/api/entries").json() == []
     assert client.get("/api/actions").json() == []
+
+
+def test_settings_are_normalized_and_tools_share_one_store(client):
+    assert api.normalize_confirm_mode("careful") == "careful"
+    assert api.normalize_confirm_mode("anything") == "quick"
+    hindi_tools = api.state.tools_for("hi")
+    proposed = hindi_tools.propose_sale(buyer_name="Selvi", fish_name="sankara", kilograms=10,
+                                        rate_per_kilogram=380, payment_mode="udhaar")
+    assert proposed["read_back"].startswith("Selvi ko sankara 10 kilo")
+    assert [e["entry_id"] for e in client.get("/api/entries").json()] == [proposed["entry_id"]]
+    assert api.state.tools_for("xx") is api.state.tools_for("ta")
+
+
+def test_trader_page_has_the_setup_sheet(client):
+    page = client.get("/").text
+    assert 'name="lang"' in page and 'name="confirm"' in page

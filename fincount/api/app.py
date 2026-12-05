@@ -16,7 +16,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 from pydantic import BaseModel
 
-from fincount.agent.agent import INPUT_AUDIO_MIME_TYPE, build_agent, build_run_config
+from fincount.agent.agent import INPUT_AUDIO_MIME_TYPE, build_agent, build_run_config, normalize_language
 from fincount.agent.read_back_observer import ReadBackObserver
 from fincount.api.live_bridge import TurnClock, translate
 from fincount.domain.models import Buyer, EntryState, StockItem
@@ -41,11 +41,35 @@ def seeded_store() -> InMemoryStore:
     return store
 
 
+CONFIRM_MODES = ("quick", "careful")  # quick: cash sales confirm on silence; careful: always say yes
+
+
+def normalize_confirm_mode(mode: str | None) -> str:
+    return mode if mode in CONFIRM_MODES else "quick"
+
+
 class AppState:
+    """One store shared by every connection; one agent and runner per trader language,
+    built on first use, all writing to the same store."""
+
     def __init__(self) -> None:
         self.store = seeded_store()
         self.tools = SalesTools(self.store)
-        self.runner = InMemoryRunner(agent=build_agent(self.tools), app_name=APP_NAME)
+        self._tools_by_language: dict[str, SalesTools] = {"ta": self.tools}
+        self._runners: dict[str, InMemoryRunner] = {}
+
+    def tools_for(self, language: str) -> SalesTools:
+        language = normalize_language(language)
+        if language not in self._tools_by_language:
+            self._tools_by_language[language] = SalesTools(self.store, language=language)
+        return self._tools_by_language[language]
+
+    def runner_for(self, language: str) -> InMemoryRunner:
+        language = normalize_language(language)
+        if language not in self._runners:
+            agent = build_agent(self.tools_for(language), language=language)
+            self._runners[language] = InMemoryRunner(agent=agent, app_name=APP_NAME)
+        return self._runners[language]
 
 
 state = AppState()
@@ -131,15 +155,16 @@ class SilenceConfirmer:
     """Cash sales confirm after a short silence following the read-back. Any new
     audio from the trader cancels the timer, so a correction always wins."""
 
-    def __init__(self, tools: SalesTools, socket: WebSocket) -> None:
+    def __init__(self, tools: SalesTools, socket: WebSocket, enabled: bool = True) -> None:
         self._tools = tools
         self._socket = socket
+        self._enabled = enabled
         self._task: asyncio.Task | None = None
 
     def arm(self, entry_id: str) -> None:
         self.disarm()
         entry = state.store.get_entry(entry_id)
-        if entry is None or needs_explicit_confirmation(entry):
+        if not self._enabled or entry is None or needs_explicit_confirmation(entry):
             return
         self._task = asyncio.create_task(self._confirm_after_silence(entry_id))
 
@@ -159,19 +184,24 @@ class SilenceConfirmer:
 
 
 @app.websocket("/ws/trader")
-async def trader_socket(socket: WebSocket) -> None:
+async def trader_socket(socket: WebSocket, lang: str = "ta", confirm: str = "quick") -> None:
+    """Trader settings travel as query parameters: ?lang=ta|hi|en&confirm=quick|careful."""
     await socket.accept()
-    session = await state.runner.session_service.create_session(app_name=APP_NAME, user_id="trader")
+    language = normalize_language(lang)
+    runner = state.runner_for(language)
+    tools = state.tools_for(language)
+    print(f"trader session: language={language} confirm={normalize_confirm_mode(confirm)}")
+    session = await runner.session_service.create_session(app_name=APP_NAME, user_id="trader")
     queue = LiveRequestQueue()
-    silence = SilenceConfirmer(state.tools, socket)
-    events = state.runner.run_live(
+    silence = SilenceConfirmer(tools, socket, enabled=normalize_confirm_mode(confirm) == "quick")
+    events = runner.run_live(
         user_id="trader",
         session_id=session.id,
         live_request_queue=queue,
-        run_config=build_run_config(),
+        run_config=build_run_config(language=language),
     )
     client_task = asyncio.create_task(_pump_client(socket, queue, silence))
-    model_task = asyncio.create_task(_pump_model(socket, events, silence))
+    model_task = asyncio.create_task(_pump_model(socket, events, silence, tools))
     done, pending = await asyncio.wait({client_task, model_task}, return_when=asyncio.FIRST_COMPLETED)
     for task in pending:
         task.cancel()
@@ -205,8 +235,8 @@ def _handle_text_message(payload: dict, queue: LiveRequestQueue) -> None:
         queue.send_content(types.Content(role="user", parts=[types.Part(text=payload["text"])]))
 
 
-async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer) -> None:
-    observer = ReadBackObserver(state.tools)
+async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer, tools: SalesTools) -> None:
+    observer = ReadBackObserver(tools)
     clock = TurnClock()
     async for event in events:
         if event.error_code or event.error_message:

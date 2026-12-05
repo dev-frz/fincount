@@ -40,13 +40,38 @@
   #sari { background:#2f6b4f; }
   #illa { background:#6b2f2f; }
   h2 { font-size:14px; color:var(--muted); margin:16px 0 0; font-weight:500; }
+  #gear { background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:4px 10px; font-size:13px; margin-right:10px; }
+  #setup { position:fixed; inset:0; background:rgba(0,0,0,.75); display:none; align-items:flex-end; justify-content:center; z-index:10; }
+  #setup.open { display:flex; }
+  #setup .sheet { background:var(--panel); border-top:1px solid var(--line); border-radius:16px 16px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom)); width:100%; max-width:720px; }
+  #setup h3 { margin:0 0 4px; font-size:18px; } #setup p { color:var(--muted); font-size:13px; margin:0 0 12px; }
+  .choice { display:flex; gap:8px; margin:6px 0 14px; }
+  .choice label { flex:1; border:1px solid var(--line); border-radius:10px; padding:12px 8px; text-align:center; font-size:15px; }
+  .choice input { display:none; } .choice input:checked + span { color:var(--accent); font-weight:600; }
+  .choice label:has(input:checked) { border-color:var(--accent); }
+  #save { width:100%; background:var(--accent); color:#06120b; }
 </style>
 </head>
 <body>
 <header>
   <h1><span id="status" class="status"></span>FinCount</h1>
-  <a href="/owner">owner →</a>
+  <div><button id="gear">settings</button><a href="/owner">owner →</a></div>
 </header>
+<div id="setup"><div class="sheet">
+  <h3>Set up FinCount</h3>
+  <p>Which language will you speak at the stall? The agent reads back in the same language.</p>
+  <div class="choice">
+    <label><input type="radio" name="lang" value="ta"><span>தமிழ் / Tanglish</span></label>
+    <label><input type="radio" name="lang" value="hi"><span>हिन्दी / Hinglish</span></label>
+    <label><input type="radio" name="lang" value="en"><span>English</span></label>
+  </div>
+  <p>How should a sale get confirmed after the read-back?</p>
+  <div class="choice">
+    <label><input type="radio" name="confirm" value="quick"><span>Quick: cash sales confirm on silence, credit needs a yes</span></label>
+    <label><input type="radio" name="confirm" value="careful"><span>Careful: every sale needs a spoken yes</span></label>
+  </div>
+  <button id="save">Save and start</button>
+</div></div>
 <main>
   <div class="row">
     <div class="tile"><div class="label">reply latency</div><div class="value" id="latency">–</div></div>
@@ -71,12 +96,40 @@
 </footer>
 <script>
 const INPUT_RATE = 16000, OUTPUT_RATE = 24000, CHUNK_MS = 100;
+const YES = { ta: "sari", hi: "haan", en: "yes" }, NO = { ta: "illa", hi: "nahi", en: "no" };
 let socket, audioContext, mediaStream, processor, source, sending = false, playhead = 0;
 const $ = id => document.getElementById(id);
 
+function settings() {
+  try { return JSON.parse(localStorage.getItem("fincount.settings")) || null; } catch { return null; }
+}
+function applySettings(s) {
+  $("sari").textContent = YES[s.lang]; $("illa").textContent = NO[s.lang];
+  document.documentElement.lang = s.lang;
+}
+function openSetup() {
+  const s = settings() || { lang: "ta", confirm: "quick" };
+  document.querySelector(`input[name=lang][value=${s.lang}]`).checked = true;
+  document.querySelector(`input[name=confirm][value=${s.confirm}]`).checked = true;
+  $("setup").classList.add("open");
+}
+$("gear").onclick = openSetup;
+$("save").onclick = () => {
+  const s = { lang: document.querySelector("input[name=lang]:checked").value,
+              confirm: document.querySelector("input[name=confirm]:checked").value };
+  localStorage.setItem("fincount.settings", JSON.stringify(s));
+  $("setup").classList.remove("open");
+  applySettings(s);
+  log(`settings: ${s.lang}, ${s.confirm}`);
+  if (socket) socket.close(); else connect();
+};
+
 function connect() {
+  const s = settings();
+  if (!s) { openSetup(); return; }
+  applySettings(s);
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  socket = new WebSocket(`${scheme}://${location.host}/ws/trader`);
+  socket = new WebSocket(`${scheme}://${location.host}/ws/trader?lang=${s.lang}&confirm=${s.confirm}`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => { $("status").classList.add("on"); log("connected"); };
   socket.onclose = () => { $("status").classList.remove("on"); log("disconnected, retrying"); setTimeout(connect, 1500); };
@@ -165,8 +218,8 @@ function say(text) { socket.send(JSON.stringify({ type: "text", text })); log(`t
 const talk = $("talk");
 talk.addEventListener("pointerdown", startTalking);
 ["pointerup", "pointercancel", "pointerleave"].forEach(name => talk.addEventListener(name, stopTalking));
-$("sari").onclick = () => say("sari");
-$("illa").onclick = () => say("illa");
+$("sari").onclick = () => say($("sari").textContent);
+$("illa").onclick = () => say($("illa").textContent);
 connect();
 fetch("/api/entries").then(response => response.json()).then(render);
 </script>

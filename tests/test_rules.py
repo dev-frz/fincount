@@ -68,3 +68,14 @@ def test_read_back_phrase_complete_entry():
 def test_read_back_phrase_names_missing_fields():
     phrase = read_back_phrase(entry(rate_per_kilogram=None, payment_mode=None))
     assert phrase == "Selvi-ku sankara 10 kilo. Aprom kekkaren: enna rate, kadan-a rokkam-a"
+
+
+def test_read_back_phrase_in_hindi_and_english():
+    hindi = read_back_phrase(entry(), "hi")
+    assert hindi == "Selvi ko sankara 10 kilo, 380 rate, udhaar. Total 3800"
+    english = read_back_phrase(entry(payment_mode=PaymentMode.CASH, rate_per_kilogram=None), "en")
+    assert english == "Selvi sankara 10 kilo, cash. Will ask later: rate"
+
+
+def test_unknown_language_falls_back_to_tamil():
+    assert read_back_phrase(entry(), "fr") == read_back_phrase(entry(), "ta")

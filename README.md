@@ -74,7 +74,12 @@ uvicorn fincount.api.app:app --reload --port 8080
 ```
 
 Open http://localhost:8080 on the trader side (hold the button and speak) and
-http://localhost:8080/owner on the owner side. The microphone needs `localhost`
+http://localhost:8080/owner on the owner side. On first visit the trader page
+asks for the stall language (Tamil, Hindi or English) and the confirmation
+style (quick: cash sales confirm on silence; careful: every sale needs a spoken
+yes). The choice is stored on the phone and sent as `?lang=&confirm=` on the
+WebSocket; the server picks the voice, the prompt and the read-back wording from
+it. Change it any time from the settings button. The microphone needs `localhost`
 or HTTPS, so on a phone use the Cloud Run URL.
 
 ## Deploy to Cloud Run

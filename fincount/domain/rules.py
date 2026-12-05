@@ -60,42 +60,48 @@ def needs_explicit_confirmation(entry: SaleEntry) -> bool:
     return entry.payment_mode == PaymentMode.CREDIT
 
 
-def read_back_phrase(entry: SaleEntry) -> str:
-    """The exact Tanglish phrase the agent should speak. Returned by the tool so the
-    model repeats it instead of improvising numbers."""
+READ_BACK_WORDS = {
+    "ta": {"to": "{buyer}-ku", "kilo": "kilo", "rate": "{rate} rate", "credit": "kadan", "cash": "rokkam",
+           "total": "Total {total}", "later": "Aprom kekkaren",
+           "buyer_name": "yaaru", "fish_name": "enna meen", "kilograms": "evlo kilo",
+           "rate_per_kilogram": "enna rate", "payment_mode": "kadan-a rokkam-a"},
+    "hi": {"to": "{buyer} ko", "kilo": "kilo", "rate": "{rate} rate", "credit": "udhaar", "cash": "nagad",
+           "total": "Total {total}", "later": "Baad mein poochunga",
+           "buyer_name": "kaun", "fish_name": "kaunsi machli", "kilograms": "kitna kilo",
+           "rate_per_kilogram": "kya rate", "payment_mode": "udhaar ya nagad"},
+    "en": {"to": "{buyer}", "kilo": "kilo", "rate": "at {rate}", "credit": "credit", "cash": "cash",
+           "total": "Total {total}", "later": "Will ask later",
+           "buyer_name": "buyer", "fish_name": "fish", "kilograms": "kilos",
+           "rate_per_kilogram": "rate", "payment_mode": "cash or credit"},
+}
+
+
+def read_back_phrase(entry: SaleEntry, language: str = "ta") -> str:
+    """The exact phrase the agent should speak, in the trader's language. Returned by
+    the tool so the model repeats it instead of improvising numbers."""
+    words = READ_BACK_WORDS.get(language, READ_BACK_WORDS["ta"])
     what_was_sold: list[str] = []
     if entry.buyer_name:
-        what_was_sold.append(f"{entry.buyer_name}-ku")
+        what_was_sold.append(words["to"].format(buyer=entry.buyer_name))
     if entry.fish_name:
         what_was_sold.append(entry.fish_name)
     if entry.kilograms is not None:
-        what_was_sold.append(f"{_short_number(entry.kilograms)} kilo")
+        what_was_sold.append(f"{_short_number(entry.kilograms)} {words['kilo']}")
     terms: list[str] = []
     if entry.rate_per_kilogram is not None:
-        terms.append(f"{_short_number(entry.rate_per_kilogram)} rate")
+        terms.append(words["rate"].format(rate=_short_number(entry.rate_per_kilogram)))
     if entry.payment_mode is not None:
-        terms.append("kadan" if entry.is_credit() else "rokkam")
+        terms.append(words["credit"] if entry.is_credit() else words["cash"])
     clauses = [" ".join(what_was_sold)] if what_was_sold else []
     phrase = ", ".join([*clauses, *terms])
     total = entry.total_amount()
     if total is not None:
-        phrase = f"{phrase}. Total {_short_number(total)}"
+        phrase = f"{phrase}. {words['total'].format(total=_short_number(total))}"
     missing = entry.missing_fields()
     if missing:
-        phrase = f"{phrase}. {_missing_phrase(missing)}"
+        questions = ", ".join(words[name] for name in missing)
+        phrase = f"{phrase}. {words['later']}: {questions}"
     return phrase
-
-
-def _missing_phrase(missing: list[str]) -> str:
-    labels = {
-        "buyer_name": "yaaru",
-        "fish_name": "enna meen",
-        "kilograms": "evlo kilo",
-        "rate_per_kilogram": "enna rate",
-        "payment_mode": "kadan-a rokkam-a",
-    }
-    questions = ", ".join(labels[name] for name in missing)
-    return f"Aprom kekkaren: {questions}"
 
 
 def _short_number(value: float) -> str:

@@ -38,9 +38,10 @@ def utc_now() -> datetime:
 
 
 class SalesTools:
-    def __init__(self, store: SalesStore, clock: Clock = utc_now) -> None:
+    def __init__(self, store: SalesStore, clock: Clock = utc_now, language: str = "ta") -> None:
         self._store = store
         self._clock = clock
+        self._language = language
 
     def agent_tool_functions(self) -> list[Callable]:
         """Exactly the functions registered with the ADK agent."""
@@ -91,7 +92,7 @@ class SalesTools:
         result = {
             "entry_id": entry.entry_id,
             "state": entry.state,
-            "read_back": read_back_phrase(entry),
+            "read_back": read_back_phrase(entry, self._language),
             "missing_fields": entry.missing_fields(),
             "possible_duplicate": duplicate,
             "needs_explicit_confirmation": needs_explicit_confirmation(entry),
@@ -162,7 +163,7 @@ class SalesTools:
         result = {
             "entry_id": entry_id,
             "state": entry.state,
-            "read_back": read_back_phrase(entry),
+            "read_back": read_back_phrase(entry, self._language),
             "changed": sorted(changes),
         }
         self._log("correct_sale", entry_id, result, started)
@@ -230,7 +231,7 @@ class SalesTools:
             self._reverse_commit(entry)
         entry = transition(entry, EntryState.CANCELLED, self._clock())
         self._store.save_entry(entry)
-        result = {"cancelled": True, "entry_id": entry.entry_id, "read_back": read_back_phrase(entry)}
+        result = {"cancelled": True, "entry_id": entry.entry_id, "read_back": read_back_phrase(entry, self._language)}
         self._log("cancel_last_entry", entry.entry_id, result, started)
         return result
 
