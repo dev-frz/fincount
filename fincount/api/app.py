@@ -34,9 +34,9 @@ def seeded_store() -> InMemoryStore:
     store.save_buyer(Buyer(name="Selvi", credit_limit=5000, outstanding_dues=1000))
     store.save_buyer(Buyer(name="Kumar", credit_limit=2000, outstanding_dues=1900))
     store.save_buyer(Buyer(name="Raja", credit_limit=10000, outstanding_dues=0))
-    store.save_stock_item(StockItem(fish_name="sankara", kilograms_available=100, aliases=["sangara", "red snapper"]))
-    store.save_stock_item(StockItem(fish_name="vanjaram", kilograms_available=40, aliases=["seer fish", "vanjiram"]))
-    store.save_stock_item(StockItem(fish_name="vaaval", kilograms_available=25, aliases=["pomfret", "vavval"]))
+    store.save_stock_item(StockItem(fish_name="sankara", kilograms_available=100, aliases=["sangara", "shankara", "sankra", "red snapper"]))
+    store.save_stock_item(StockItem(fish_name="vanjaram", kilograms_available=40, aliases=["seer fish", "vanjiram", "vanjram", "vancharam"]))
+    store.save_stock_item(StockItem(fish_name="vaaval", kilograms_available=25, aliases=["pomfret", "vavval", "voval", "vowal", "vaval"]))
     store.save_stock_item(StockItem(fish_name="nethili", kilograms_available=60, aliases=["anchovy"]))
     return store
 

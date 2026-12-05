@@ -37,6 +37,6 @@ GOOGLE_GENAI_USE_VERTEXAI=TRUE
 GOOGLE_CLOUD_PROJECT=$PROJECT_ID
 GOOGLE_CLOUD_LOCATION=$MODEL_LOCATION
 CLOUD_RUN_REGION=$APP_REGION
-FINCOUNT_LIVE_MODEL=gemini-live-2.5-flash-native-audio
+FINCOUNT_LIVE_MODEL=gemini-3.8-live
 ENV
 echo "Wrote .env. Now run:  set -a; source .env; set +a; python scripts/check_gcp.py"

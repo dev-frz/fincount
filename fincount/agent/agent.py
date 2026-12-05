@@ -4,7 +4,7 @@ Live API. Model and backend come from the environment:
     GOOGLE_GENAI_USE_VERTEXAI=TRUE
     GOOGLE_CLOUD_PROJECT=<project id>
     GOOGLE_CLOUD_LOCATION=us-central1
-    FINCOUNT_LIVE_MODEL=gemini-live-2.5-flash-native-audio
+    FINCOUNT_LIVE_MODEL=gemini-3.8-live
 """
 
 import os
@@ -16,7 +16,7 @@ from google.genai import types
 from fincount.agent.prompt import RUSH_MODE_INSTRUCTION
 from fincount.tools.sales_tools import SalesTools
 
-DEFAULT_LIVE_MODEL = "gemini-live-2.5-flash-native-audio"
+DEFAULT_LIVE_MODEL = "gemini-3.8-live"
 INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 INPUT_SAMPLE_RATE = 16000
 OUTPUT_SAMPLE_RATE = 24000

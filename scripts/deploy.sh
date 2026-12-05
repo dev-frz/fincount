@@ -7,7 +7,7 @@ set -a; source .env; set +a
 : "${GOOGLE_CLOUD_PROJECT:?set GOOGLE_CLOUD_PROJECT in .env}"
 APP_REGION="${CLOUD_RUN_REGION:-asia-south1}"
 MODEL_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
-MODEL="${FINCOUNT_LIVE_MODEL:-gemini-live-2.5-flash-native-audio}"
+MODEL="${FINCOUNT_LIVE_MODEL:-gemini-3.8-live}"
 SERVICE="fincount"
 
 PROJECT_NUMBER="$(gcloud projects describe "$GOOGLE_CLOUD_PROJECT" --format='value(projectNumber)')"

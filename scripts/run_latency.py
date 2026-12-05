@@ -27,34 +27,62 @@ from fincount.harness.scoring import FIELDS, ExpectedEntry, compare_fields, perc
 DEFAULT_URL = "wss://fincount-a6ef3f3w3a-el.a.run.app/ws/trader"
 CHUNK_BYTES = 16000 * 2 // 10  # 100 ms
 TURN_TIMEOUT = 25.0
+TRAILING_SILENCE = b"\x00" * (16000 * 2 * 3 // 2)  # 1.5 s so server-side VAD sees the end of speech
 
 
 async def run_one(url: str, pcm: bytes) -> dict:
-    result = {"proposed": None, "heard": "", "latency_ms": None, "server_latency_ms": None, "error": None}
+    result = {"proposed": None, "heard": "", "said": "", "latency_ms": None, "server_latency_ms": None, "error": None}
+    first_audio_at = None
+
+    async def drain_early(socket) -> None:
+        """Audio can start before we finish sending; catch its timestamp and transcripts."""
+        nonlocal first_audio_at
+        try:
+            while True:
+                message = await socket.recv()
+                if isinstance(message, bytes):
+                    first_audio_at = first_audio_at or time.perf_counter()
+                else:
+                    note(json.loads(message))
+        except Exception:  # noqa: BLE001 - cancelled or closed
+            return
+
+    def note(payload: dict) -> None:
+        if payload["type"] == "heard":
+            text = payload["text"]
+            result["heard"] = text if text.startswith(result["heard"]) or text == result["heard"] else result["heard"] + text
+        elif payload["type"] == "said":
+            text = payload["text"]
+            result["said"] = text if text.startswith(result["said"]) or text == result["said"] else result["said"] + text
+        elif payload["type"] == "tool_call" and payload["name"] == "propose_sale":
+            result["proposed"] = payload["args"]
+        elif payload["type"] == "turn_complete" and payload.get("latency_ms") is not None:
+            result["server_latency_ms"] = payload["latency_ms"]
+
     try:
         async with websockets.connect(url, max_size=None) as socket:
-            for offset in range(0, len(pcm), CHUNK_BYTES):
-                await socket.send(pcm[offset : offset + CHUNK_BYTES])
+            early = asyncio.create_task(drain_early(socket))
+            audio = pcm + TRAILING_SILENCE
+            for offset in range(0, len(audio), CHUNK_BYTES):
+                await socket.send(audio[offset : offset + CHUNK_BYTES])
                 await asyncio.sleep(0.1)
+            early.cancel()
+            await asyncio.gather(early, return_exceptions=True)
             await socket.send(json.dumps({"type": "end"}))
-            sent_at = time.perf_counter()
-            deadline = sent_at + TURN_TIMEOUT
+            speech_ended_at = time.perf_counter() - 1.5
+            deadline = speech_ended_at + TURN_TIMEOUT
             while time.perf_counter() < deadline:
                 message = await asyncio.wait_for(socket.recv(), timeout=deadline - time.perf_counter())
                 if isinstance(message, bytes):
-                    if result["latency_ms"] is None:
-                        result["latency_ms"] = round((time.perf_counter() - sent_at) * 1000)
+                    first_audio_at = first_audio_at or time.perf_counter()
                     continue
                 payload = json.loads(message)
-                if payload["type"] == "heard":
-                    result["heard"] += payload["text"]
-                elif payload["type"] == "tool_call" and payload["name"] == "propose_sale":
-                    result["proposed"] = payload["args"]
-                elif payload["type"] == "turn_complete":
-                    if payload.get("latency_ms") is not None:
-                        result["server_latency_ms"] = payload["latency_ms"]
-                    if result["proposed"] is not None and result["latency_ms"] is not None:
-                        break
+                note(payload)
+                if first_audio_at is not None:
+                    result["latency_ms"] = max(0, round((first_audio_at - speech_ended_at) * 1000))
+                if payload["type"] == "turn_complete" and result["proposed"] is not None and first_audio_at is not None:
+                    result["latency_ms"] = max(0, round((first_audio_at - speech_ended_at) * 1000))
+                    break
     except (TimeoutError, asyncio.TimeoutError):
         result["error"] = "timeout"
     except Exception as error:  # noqa: BLE001
@@ -83,8 +111,8 @@ async def main(folder: Path, url: str) -> None:
         misses = [field for field, ok in score.items() if not ok]
         status = outcome["error"] or ("ok" if not misses else "missed " + ", ".join(misses))
         print(f"  {clip.name:<32} {seconds(pcm):4.1f}s  latency {outcome['latency_ms'] or '-':>5}  {status}")
-        if misses or outcome["error"]:
-            print(f"      heard: {outcome['heard'].strip()!r}\n      got:   {outcome['proposed']}")
+        if misses or outcome["error"] or not score:
+            print(f"      heard: {outcome['heard'].strip()!r}\n      said:  {outcome['said'].strip()!r}\n      got:   {outcome['proposed']}")
         rows.append((clip.name, outcome, score))
     scored = sum(1 for _, _, score in rows if score)
     print(f"\n| condition | clips | p50 ms | p95 ms | " + " | ".join(f.replace('_per_kilogram', '') for f in FIELDS) + " | all 5 |")
