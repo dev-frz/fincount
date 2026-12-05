@@ -1,9 +1,12 @@
 """Translates ADK live events into the small set of messages the web client
 understands, and measures reply latency per turn. Pure: no sockets, no model."""
 
+import re
 import time
 
 from google.adk.events import Event
+
+MARKUP = re.compile(r"<[^>]*>?|\{[^}]*\}?")  # <no speech>, </speakers>, {pause}, {background}, even when split across chunks
 
 Message = dict | bytes
 
@@ -51,17 +54,19 @@ def _transcripts(event: Event, clock: TurnClock) -> list[Message]:
     if event.input_transcription and event.input_transcription.text:
         clock.heard()
         messages.append({"type": "heard", "text": event.input_transcription.text})
-    if event.output_transcription and _is_speech(event.output_transcription.text):
-        messages.append({"type": "said", "text": event.output_transcription.text})
+    if event.output_transcription:
+        spoken = clean_transcript(event.output_transcription.text)
+        if spoken:
+            messages.append({"type": "said", "text": spoken})
     return messages
 
 
-def _is_speech(text: str | None) -> bool:
-    """The model marks silent turns with tokens like <no speech> or {pause}; not for the screen."""
+def clean_transcript(text: str | None) -> str:
+    """The model marks silent turns and speaker changes with tokens like <no speech>,
+    </speakers> or {pause}; strip them so only words reach the screen."""
     if not text:
-        return False
-    stripped = text.replace("<no speech>", "").replace("{pause}", "").replace("{background}", "").strip()
-    return bool(stripped)
+        return ""
+    return MARKUP.sub("", text).strip()
 
 
 def _tool_messages(event: Event) -> list[Message]:

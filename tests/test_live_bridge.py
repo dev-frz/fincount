@@ -56,7 +56,11 @@ def test_turn_without_audio_reports_no_latency():
     assert translate(model_event(turn_complete=True), clock) == [{"type": "turn_complete", "latency_ms": None}]
 
 
-def test_no_speech_tokens_are_not_shown():
+def test_markup_tokens_are_stripped_from_what_the_model_said():
     clock = TurnClock(FakeNow())
     silent = model_event(output_transcription=types.Transcription(text="<no speech>{pause}"))
     assert translate(silent, clock) == []
+    tail = model_event(output_transcription=types.Transcription(text="Total 3800. </speakers>"))
+    assert translate(tail, clock) == [{"type": "said", "text": "Total 3800."}]
+    split = model_event(output_transcription=types.Transcription(text="<no"))
+    assert translate(split, clock) == []
