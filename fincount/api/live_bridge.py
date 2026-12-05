@@ -51,9 +51,17 @@ def _transcripts(event: Event, clock: TurnClock) -> list[Message]:
     if event.input_transcription and event.input_transcription.text:
         clock.heard()
         messages.append({"type": "heard", "text": event.input_transcription.text})
-    if event.output_transcription and event.output_transcription.text:
+    if event.output_transcription and _is_speech(event.output_transcription.text):
         messages.append({"type": "said", "text": event.output_transcription.text})
     return messages
+
+
+def _is_speech(text: str | None) -> bool:
+    """The model marks silent turns with tokens like <no speech> or {pause}; not for the screen."""
+    if not text:
+        return False
+    stripped = text.replace("<no speech>", "").replace("{pause}", "").replace("{background}", "").strip()
+    return bool(stripped)
 
 
 def _tool_messages(event: Event) -> list[Message]:

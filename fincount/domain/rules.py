@@ -25,6 +25,29 @@ def decide_credit(buyer: Buyer, amount: float) -> CreditDecision:
     )
 
 
+HONORIFICS = ("akka", "anna", "amma", "appa", "thatha", "bhai", "didi", "ji", "sir", "madam", "saab", "sahab")
+
+
+def strip_honorifics(spoken_name: str) -> str:
+    words = [w for w in spoken_name.strip().lower().replace("-", " ").split() if w not in HONORIFICS]
+    return " ".join(words)
+
+
+def find_buyer(spoken_name: str, buyers: list[Buyer]) -> Buyer | None:
+    """'Selvi akka', 'selvi' and 'Selvi Akka' all mean the buyer named Selvi."""
+    wanted = strip_honorifics(spoken_name)
+    if not wanted:
+        return None
+    for buyer in buyers:
+        if strip_honorifics(buyer.name) == wanted:
+            return buyer
+    for buyer in buyers:
+        known = strip_honorifics(buyer.name)
+        if known.startswith(wanted) or wanted.startswith(known):
+            return buyer
+    return None
+
+
 def find_stock_item(spoken_name: str, stock: list[StockItem]) -> StockItem | None:
     for item in stock:
         if item.matches(spoken_name):

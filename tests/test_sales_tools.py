@@ -183,3 +183,13 @@ def test_summary_includes_payments_and_dues(tools, store):
     summary = tools.generate_day_summary()
     assert summary["payments_received"] == 900
     assert summary["dues"] == {"Kumar": 1000, "Selvi": 1000}
+
+
+def test_credit_sale_to_selvi_akka_updates_selvis_dues(tools, store, selvi_credit_sale):
+    proposed = tools.propose_sale(**{**selvi_credit_sale, "buyer_name": "Selvi akka"})
+    assert proposed["read_back"].startswith("Selvi-ku")
+    tools.record_read_back(proposed["entry_id"])
+    tools.confirm_sale(proposed["entry_id"], explicit=True)
+    assert store.get_buyer("Selvi").outstanding_dues == 4800
+    payment = tools.record_payment("selvi AKKA", 800)
+    assert payment["known_buyer"] is True and payment["dues_after"] == 4000

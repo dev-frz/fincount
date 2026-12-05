@@ -25,6 +25,7 @@ from fincount.domain.models import (
 )
 from fincount.domain.rules import (
     decide_credit,
+    find_buyer,
     find_stock_item,
     is_duplicate,
     needs_explicit_confirmation,
@@ -88,7 +89,7 @@ class SalesTools:
         entry = SaleEntry(
             entry_id=uuid.uuid4().hex[:8],
             created_at=self._clock(),
-            buyer_name=_clean(buyer_name),
+            buyer_name=self._canonical_buyer_name(buyer_name),
             fish_name=self._canonical_fish_name(fish_name),
             kilograms=kilograms,
             rate_per_kilogram=rate_per_kilogram,
@@ -156,7 +157,7 @@ class SalesTools:
         started = time.perf_counter()
         entry = self._require_entry(entry_id)
         patch = {
-            "buyer_name": _clean(buyer_name),
+            "buyer_name": self._canonical_buyer_name(buyer_name),
             "fish_name": self._canonical_fish_name(fish_name),
             "kilograms": kilograms,
             "rate_per_kilogram": rate_per_kilogram,
@@ -203,7 +204,7 @@ class SalesTools:
             amount: the sale value in rupees, kilograms times rate.
         """
         started = time.perf_counter()
-        buyer = self._store.get_buyer(buyer_name)
+        buyer = self._find_buyer(buyer_name)
         if buyer is None:
             result = {"known_buyer": False, "buyer_name": buyer_name}
         else:
@@ -309,7 +310,7 @@ class SalesTools:
             amount: rupees received.
         """
         started = time.perf_counter()
-        buyer = self._store.get_buyer(buyer_name)
+        buyer = self._find_buyer(buyer_name)
         if buyer is None:
             result = {"known_buyer": False, "buyer_name": buyer_name}
             self._log("record_payment", None, result, started)
@@ -420,7 +421,7 @@ class SalesTools:
         return {"entry_id": entry.entry_id, "state": entry.state, "committed": True}
 
     def _hold_if_over_limit(self, entry: SaleEntry) -> dict | None:
-        buyer = self._store.get_buyer(entry.buyer_name or "")
+        buyer = self._find_buyer(entry.buyer_name or "")
         amount = entry.total_amount() or 0.0
         if buyer is None:
             return None
@@ -469,11 +470,22 @@ class SalesTools:
     def _adjust_dues(self, entry: SaleEntry, sign: int) -> None:
         if not entry.is_credit():
             return
-        buyer = self._store.get_buyer(entry.buyer_name or "")
+        buyer = self._find_buyer(entry.buyer_name or "")
         if buyer is None:
             return
         dues = buyer.outstanding_dues + sign * (entry.total_amount() or 0)
         self._store.save_buyer(buyer.model_copy(update={"outstanding_dues": round(dues, 2)}))
+
+    def _find_buyer(self, spoken_name: str | None):
+        return find_buyer(spoken_name or "", self._store.list_buyers())
+
+    def _canonical_buyer_name(self, spoken_name: str | None) -> str | None:
+        """Known buyers get their ledger name; unknown ones keep what was said."""
+        cleaned = _clean(spoken_name)
+        if cleaned is None:
+            return None
+        buyer = self._find_buyer(cleaned)
+        return buyer.name if buyer is not None else cleaned
 
     def _canonical_fish_name(self, spoken_name: str | None) -> str | None:
         cleaned = _clean(spoken_name)

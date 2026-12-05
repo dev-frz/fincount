@@ -54,3 +54,9 @@ def test_audio_is_passed_through_and_latency_measured():
 def test_turn_without_audio_reports_no_latency():
     clock = TurnClock(FakeNow())
     assert translate(model_event(turn_complete=True), clock) == [{"type": "turn_complete", "latency_ms": None}]
+
+
+def test_no_speech_tokens_are_not_shown():
+    clock = TurnClock(FakeNow())
+    silent = model_event(output_transcription=types.Transcription(text="<no speech>{pause}"))
+    assert translate(silent, clock) == []

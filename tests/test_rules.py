@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from fincount.domain.models import Buyer, PaymentMode, SaleEntry, StockItem
 from fincount.domain.rules import (
+    find_buyer,
     decide_credit,
     find_stock_item,
     is_duplicate,
@@ -79,3 +80,12 @@ def test_read_back_phrase_in_hindi_and_english():
 
 def test_unknown_language_falls_back_to_tamil():
     assert read_back_phrase(entry(), "fr") == read_back_phrase(entry(), "ta")
+
+
+def test_spoken_buyer_names_resolve_with_honorifics_and_case():
+    buyers = [Buyer(name="Selvi", credit_limit=1, outstanding_dues=0), Buyer(name="Kumar", credit_limit=1, outstanding_dues=0)]
+    assert find_buyer("Selvi akka", buyers).name == "Selvi"
+    assert find_buyer("kumar anna", buyers).name == "Kumar"
+    assert find_buyer("Kumar Anna-ku", buyers).name == "Kumar"
+    assert find_buyer("Ramesh anna", buyers) is None
+    assert find_buyer("akka", buyers) is None
