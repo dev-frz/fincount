@@ -51,3 +51,24 @@ def test_user_audio_does_not_count_as_the_model_speaking(tools, store, selvi_cre
     observer.observe(Event(author="user", content=types.Content(role="user", parts=[trader_audio])))
     assert observer.observe(turn_complete_event()) is None
     assert store.get_entry(proposed["entry_id"]).state == EntryState.DRAFTED
+
+
+def test_turn_boundary_between_tool_result_and_speech_does_not_lose_the_entry(tools, store, selvi_credit_sale):
+    """With audio input the Live API emits turn_complete right after the tool
+    response, before the read-back audio. The entry must still be recorded."""
+    proposed = tools.propose_sale(**selvi_credit_sale)
+    observer = ReadBackObserver(tools)
+    observer.observe(tool_response_event("propose_sale", proposed))
+    assert observer.observe(turn_complete_event()) is None
+    observer.observe(audio_event())
+    assert observer.observe(turn_complete_event()) == proposed["entry_id"]
+    assert store.get_entry(proposed["entry_id"]).state == EntryState.READ_BACK
+
+
+def test_a_second_turn_complete_after_recording_does_not_record_twice(tools, selvi_credit_sale):
+    proposed = tools.propose_sale(**selvi_credit_sale)
+    observer = ReadBackObserver(tools)
+    observer.observe(tool_response_event("propose_sale", proposed))
+    observer.observe(audio_event())
+    assert observer.observe(turn_complete_event()) == proposed["entry_id"]
+    assert observer.observe(turn_complete_event()) is None

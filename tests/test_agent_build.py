@@ -20,6 +20,7 @@ def test_run_config_is_bidirectional_audio():
     assert config.output_audio_transcription is not None
 
 
-def test_run_config_language_is_optional():
-    assert build_run_config().speech_config is None
-    assert build_run_config("ta-IN").speech_config.language_code == "ta-IN"
+def test_run_config_pins_the_voice_to_tamil_by_default():
+    assert build_run_config().speech_config.language_code == "ta-IN"
+    assert build_run_config("hi-IN").speech_config.language_code == "hi-IN"
+    assert build_run_config().speech_config.voice_config.prebuilt_voice_config.voice_name

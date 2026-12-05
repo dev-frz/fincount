@@ -17,6 +17,8 @@ from fincount.agent.prompt import RUSH_MODE_INSTRUCTION
 from fincount.tools.sales_tools import SalesTools
 
 DEFAULT_LIVE_MODEL = "gemini-3.8-live"
+DEFAULT_OUTPUT_LANGUAGE = "ta-IN"  # pins the voice to Tamil; without it the voice guesses from Latin-script Tanglish
+DEFAULT_VOICE = "Aoede"
 INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 INPUT_SAMPLE_RATE = 16000
 OUTPUT_SAMPLE_RATE = 24000
@@ -36,10 +38,17 @@ def build_agent(tools: SalesTools, model: str | None = None) -> LlmAgent:
     )
 
 
-def build_run_config(output_language_code: str | None = None) -> RunConfig:
-    speech_config = None
-    if output_language_code:
-        speech_config = types.SpeechConfig(language_code=output_language_code)
+def output_language_code() -> str:
+    return os.environ.get("FINCOUNT_OUTPUT_LANGUAGE", DEFAULT_OUTPUT_LANGUAGE)
+
+
+def build_run_config(language_code: str | None = None) -> RunConfig:
+    speech_config = types.SpeechConfig(
+        language_code=language_code or output_language_code(),
+        voice_config=types.VoiceConfig(
+            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=os.environ.get("FINCOUNT_VOICE", DEFAULT_VOICE))
+        ),
+    )
     return RunConfig(
         streaming_mode=StreamingMode.BIDI,
         response_modalities=[types.Modality.AUDIO],

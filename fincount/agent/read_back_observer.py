@@ -5,7 +5,11 @@ way to claim a read-back it never spoke.
 Sequence it watches for, per entry:
   tool response from propose_sale / correct_sale / reopen_entry  -> remember entry_id
   model output (audio or text)                                    -> remember it spoke
-  turn_complete                                                   -> record_read_back
+  turn_complete after it spoke                                    -> record_read_back
+
+With audio input the Live API can emit a turn_complete between the tool
+response and the read-back audio. A pending entry therefore survives turn
+boundaries until the model has actually spoken; only a new proposal replaces it.
 """
 
 from google.adk.events import Event
@@ -50,11 +54,10 @@ class ReadBackObserver:
 
     def _close_turn(self) -> str | None:
         entry_id = self._pending_entry_id
-        spoke = self._model_spoke
+        if entry_id is None or not self._model_spoke:
+            return None  # keep waiting: the read-back may come in the next turn
         self._pending_entry_id = None
         self._model_spoke = False
-        if entry_id is None or not spoke:
-            return None
         self._tools.record_read_back(entry_id)
         return entry_id
 
