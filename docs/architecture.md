@@ -73,6 +73,7 @@ that would push a buyer over their credit limit waits for the owner.
 | stock | fish_name, opening_kilograms, kilograms_available, base_rate, aliases | aliases map spoken names (sangara, voval, pomfret) to one canonical fish; base_rate is the owner's floor price |
 | entries | entry_id, created_at, buyer_name, fish_name, kilograms, rate_per_kilogram, payment_mode, state, read_back_spoken_at, confirmed_at, committed_at, approval_id | the system of record |
 | approvals | approval_id, entry_id, buyer_name, amount, reasons, projected_dues, credit_limit, rate_per_kilogram, base_rate, status, requested_at, resolved_at | one per held sale; reasons are credit_over_limit, below_base_rate, or both |
+| payments | payment_id, buyer_name, amount, status, read_back_spoken_at, settled_at, dues_before, dues_after | a payment against dues; settled only after its read-back was spoken and the trader confirmed |
 | action_log | at, action, entry_id, details, duration_milliseconds | every tool call, shown live on the trader page |
 
 ## Tool contracts
@@ -81,17 +82,22 @@ Exposed to the model (`SalesTools.agent_tool_functions`):
 
 | Tool | Precondition | Effect |
 |---|---|---|
-| propose_sale(buyer, fish, kg, rate, mode) | none | new DRAFTED entry; returns read_back, missing_fields, possible_duplicate |
-| confirm_sale(entry_id, explicit) | entry READ_BACK; credit needs explicit=true | commit, or hold for owner, or flag incomplete |
+| propose_sale(buyer, fish, kg, rate, mode) | none | new DRAFTED entry; returns read_back, missing_fields, possible_duplicate, needs_explicit_confirmation, below_base_rate |
+| confirm_sale(entry_id, explicit) | entry READ_BACK; credit needs explicit=true | commit, or hold for owner (credit over limit, rate below base), or flag incomplete; returns a reason instead of raising |
 | correct_sale(entry_id, changed fields) | entry exists | back to DRAFTED with the patch; must be read back again |
 | check_stock(fish) | none | kilograms left, alias resolved |
 | check_buyer_credit(buyer, amount) | none | within_limit, projected_dues, headroom |
 | flag_incomplete_entry(entry_id) | entry READ_BACK | FLAGGED_INCOMPLETE |
 | cancel_last_entry() | an entry exists | CANCELLED; reverses stock and dues if it was committed |
-| generate_day_summary() | none | counts, cash and credit totals, pending approvals, stock left |
+| record_payment(buyer, amount) | buyer exists | PENDING payment; returns read_back with the balance after |
+| confirm_payment(payment_id) | payment read back | SETTLED; dues reduced, may go negative for an advance |
+| list_incomplete_entries() | none | flagged entries, for follow-up mode after the rush |
+| reopen_entry(entry_id) | entry FLAGGED_INCOMPLETE | back to DRAFTED; must be read back again |
+| generate_day_summary() | none | counts, cash and credit totals, payments received, pending approvals, stock opening/sold/left with base rate, dues |
 
-Not exposed to the model: `record_read_back` (runtime only), `resolve_owner_approval`
-(owner's HTTP endpoint), `reopen_entry` (follow-up mode).
+Not exposed to the model: `record_read_back` and `record_payment_read_back` (runtime
+observer only), `resolve_owner_approval` (owner's HTTP endpoint), `set_base_rate`
+(owner page). Every call is logged with its duration.
 
 ## Latency budget, measured
 
