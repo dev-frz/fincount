@@ -153,9 +153,11 @@ function stopTalking(event) {
   event.preventDefault();
   if (!sending) return;
   sending = false; $("talk").classList.remove("live"); $("talk").textContent = "hold to talk";
-  // Server-side voice detection needs to hear the speech stop: send a second of silence first.
-  const silence = new ArrayBuffer(INPUT_RATE * 2);
-  for (let i = 0; i < 10; i++) socket.send(silence.slice(i * INPUT_RATE / 5, (i + 1) * INPUT_RATE / 5));
+  // Server-side voice detection needs to hear the speech stop: send a second of room-level
+  // noise first. Faint noise, not digital zeros: models hallucinate words on perfect silence.
+  const quiet = new Int16Array(INPUT_RATE);
+  for (let i = 0; i < quiet.length; i++) quiet[i] = Math.floor(Math.random() * 17) - 8;
+  for (let i = 0; i < 10; i++) socket.send(quiet.buffer.slice(i * INPUT_RATE / 5, (i + 1) * INPUT_RATE / 5));
   socket.send(JSON.stringify({ type: "end" }));
 }
 function say(text) { socket.send(JSON.stringify({ type: "text", text })); log(`trader: ${text}`); }

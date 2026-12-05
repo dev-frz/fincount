@@ -27,7 +27,12 @@ from fincount.harness.scoring import FIELDS, ExpectedEntry, compare_fields, perc
 DEFAULT_URL = "wss://fincount-a6ef3f3w3a-el.a.run.app/ws/trader"
 CHUNK_BYTES = 16000 * 2 // 10  # 100 ms
 TURN_TIMEOUT = 25.0
-TRAILING_SILENCE = b"\x00" * (16000 * 2 * 3 // 2)  # 1.5 s so server-side VAD sees the end of speech
+import random  # noqa: E402
+
+_rng = random.Random(7)
+TRAILING_SILENCE = b"".join(
+    _rng.randint(-8, 8).to_bytes(2, "little", signed=True) for _ in range(16000 * 3 // 2)
+)  # 1.5 s of faint room noise so server-side VAD sees the end of speech without hallucinating on zeros
 
 
 async def run_one(url: str, pcm: bytes) -> dict:

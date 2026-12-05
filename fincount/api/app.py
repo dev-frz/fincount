@@ -209,7 +209,10 @@ async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer) -> N
     observer = ReadBackObserver(state.tools)
     clock = TurnClock()
     async for event in events:
+        if event.error_code or event.error_message:
+            print(f"live error: {event.error_code} {event.error_message}")
         for message in translate(event, clock):
+            _log_message(message)
             await _send(socket, message)
         recorded = observer.observe(event)
         if recorded:
@@ -217,6 +220,19 @@ async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer) -> N
             silence.arm(recorded)
         if event.get_function_responses():
             await socket.send_json({"type": "entries", "entries": entries()})
+
+
+def _log_message(message: dict | bytes) -> None:
+    """One line per transcript or tool event, so a phone session can be read in Cloud Run logs."""
+    if isinstance(message, bytes):
+        return
+    kind = message.get("type")
+    if kind in ("heard", "said"):
+        print(f"{kind}: {message['text']!r}")
+    elif kind == "tool_call":
+        print(f"tool_call: {message['name']} {message['args']}")
+    elif kind == "turn_complete":
+        print(f"turn_complete: latency_ms={message.get('latency_ms')}")
 
 
 async def _send(socket: WebSocket, message: dict | bytes) -> None:
