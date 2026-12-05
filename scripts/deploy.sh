@@ -13,9 +13,13 @@ SERVICE="fincount"
 PROJECT_NUMBER="$(gcloud projects describe "$GOOGLE_CLOUD_PROJECT" --format='value(projectNumber)')"
 RUNTIME_ACCOUNT="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
-echo "Granting Vertex AI access to the Cloud Run runtime account (idempotent)..."
-gcloud projects add-iam-policy-binding "$GOOGLE_CLOUD_PROJECT" \
-  --member="serviceAccount:${RUNTIME_ACCOUNT}" --role="roles/aiplatform.user" --quiet >/dev/null
+echo "Granting the runtime account Vertex AI access and Cloud Build rights (idempotent)..."
+# New projects no longer give the default compute account Editor, so source
+# builds fail with storage.objects.get denied until it can act as a builder.
+for role in roles/aiplatform.user roles/cloudbuild.builds.builder; do
+  gcloud projects add-iam-policy-binding "$GOOGLE_CLOUD_PROJECT" \
+    --member="serviceAccount:${RUNTIME_ACCOUNT}" --role="$role" --quiet >/dev/null
+done
 
 echo "Deploying $SERVICE to $APP_REGION (model in $MODEL_LOCATION)..."
 gcloud run deploy "$SERVICE" \
