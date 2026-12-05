@@ -17,12 +17,14 @@ from google.adk.events import Event
 from fincount.tools.sales_tools import SalesTools
 
 TOOLS_THAT_NEED_A_READ_BACK = frozenset({"propose_sale", "correct_sale", "reopen_entry"})
+PAYMENT_TOOLS = frozenset({"record_payment"})
 
 
 class ReadBackObserver:
     def __init__(self, tools: SalesTools) -> None:
         self._tools = tools
         self._pending_entry_id: str | None = None
+        self._pending_payment_id: str | None = None
         self._model_spoke = False
 
     @property
@@ -40,11 +42,13 @@ class ReadBackObserver:
 
     def _note_tool_responses(self, event: Event) -> None:
         for response in event.get_function_responses():
-            if response.name not in TOOLS_THAT_NEED_A_READ_BACK:
-                continue
             payload = response.response or {}
-            self._pending_entry_id = payload.get("entry_id")
-            self._model_spoke = False
+            if response.name in TOOLS_THAT_NEED_A_READ_BACK:
+                self._pending_entry_id = payload.get("entry_id")
+                self._model_spoke = False
+            elif response.name in PAYMENT_TOOLS and payload.get("payment_id"):
+                self._pending_payment_id = payload["payment_id"]
+                self._model_spoke = False
 
     def _note_model_output(self, event: Event) -> None:
         if event.author == "user" or event.content is None:
@@ -53,13 +57,18 @@ class ReadBackObserver:
             self._model_spoke = True
 
     def _close_turn(self) -> str | None:
-        entry_id = self._pending_entry_id
-        if entry_id is None or not self._model_spoke:
+        if not self._model_spoke:
             return None  # keep waiting: the read-back may come in the next turn
-        self._pending_entry_id = None
+        entry_id, payment_id = self._pending_entry_id, self._pending_payment_id
+        if entry_id is None and payment_id is None:
+            return None
+        self._pending_entry_id = self._pending_payment_id = None
         self._model_spoke = False
-        self._tools.record_read_back(entry_id)
-        return entry_id
+        if payment_id is not None:
+            self._tools.record_payment_read_back(payment_id)
+        if entry_id is not None:
+            self._tools.record_read_back(entry_id)
+        return entry_id or payment_id
 
 
 def _has_spoken_output(event: Event) -> bool:

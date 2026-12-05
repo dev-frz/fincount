@@ -6,7 +6,7 @@ Swap `InMemoryStore` for a Firestore-backed class with the same methods on Cloud
 from datetime import datetime
 from typing import Protocol
 
-from fincount.domain.models import ActionLogLine, Buyer, OwnerApproval, SaleEntry, StockItem
+from fincount.domain.models import ActionLogLine, Buyer, OwnerApproval, Payment, SaleEntry, StockItem
 
 
 class SalesStore(Protocol):
@@ -23,6 +23,10 @@ class SalesStore(Protocol):
     def list_pending_approvals(self) -> list[OwnerApproval]: ...
     def log_action(self, line: ActionLogLine) -> None: ...
     def list_actions(self) -> list[ActionLogLine]: ...
+    def list_buyers(self) -> list[Buyer]: ...
+    def get_payment(self, payment_id: str) -> Payment | None: ...
+    def save_payment(self, payment: Payment) -> None: ...
+    def list_payments(self) -> list[Payment]: ...
 
 
 class InMemoryStore:
@@ -32,6 +36,7 @@ class InMemoryStore:
         self._entries: dict[str, SaleEntry] = {}
         self._approvals: dict[str, OwnerApproval] = {}
         self._actions: list[ActionLogLine] = []
+        self._payments: dict[str, Payment] = {}
 
     def get_buyer(self, name: str) -> Buyer | None:
         return self._buyers.get(_key(name))
@@ -74,6 +79,18 @@ class InMemoryStore:
 
     def list_actions(self) -> list[ActionLogLine]:
         return list(self._actions)
+
+    def list_buyers(self) -> list[Buyer]:
+        return sorted(self._buyers.values(), key=lambda buyer: buyer.name.lower())
+
+    def get_payment(self, payment_id: str) -> Payment | None:
+        return self._payments.get(payment_id)
+
+    def save_payment(self, payment: Payment) -> None:
+        self._payments[payment.payment_id] = payment
+
+    def list_payments(self) -> list[Payment]:
+        return sorted(self._payments.values(), key=lambda payment: payment.created_at)
 
 
 def _key(name: str) -> str:

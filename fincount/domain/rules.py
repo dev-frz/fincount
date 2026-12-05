@@ -104,6 +104,18 @@ def read_back_phrase(entry: SaleEntry, language: str = "ta") -> str:
     return phrase
 
 
+PAYMENT_WORDS = {
+    "ta": "{buyer} {amount} kuduthanga. Baaki {balance}",
+    "hi": "{buyer} ne {amount} diya. Baaki {balance}",
+    "en": "{buyer} paid {amount}. Balance {balance}",
+}
+
+
+def payment_read_back(buyer_name: str, amount: float, balance_after: float, language: str = "ta") -> str:
+    template = PAYMENT_WORDS.get(language, PAYMENT_WORDS["ta"])
+    return template.format(buyer=buyer_name, amount=_short_number(amount), balance=_short_number(balance_after))
+
+
 def _short_number(value: float) -> str:
     if float(value).is_integer():
         return str(int(value))

@@ -72,3 +72,13 @@ def test_a_second_turn_complete_after_recording_does_not_record_twice(tools, sel
     observer.observe(audio_event())
     assert observer.observe(turn_complete_event()) == proposed["entry_id"]
     assert observer.observe(turn_complete_event()) is None
+
+
+def test_payment_read_back_is_recorded_after_the_model_speaks(tools, store):
+    pending = tools.record_payment("Selvi", 600)
+    observer = ReadBackObserver(tools)
+    observer.observe(tool_response_event("record_payment", pending))
+    observer.observe(audio_event())
+    assert observer.observe(turn_complete_event()) == pending["payment_id"]
+    assert store.get_payment(pending["payment_id"]).read_back_spoken_at is not None
+    assert tools.confirm_payment(pending["payment_id"])["status"] == "settled"

@@ -35,11 +35,14 @@
     <div class="tile"><div class="label">cash ₹</div><div class="value" id="cash">0</div></div>
     <div class="tile"><div class="label">credit ₹</div><div class="value" id="credit">0</div></div>
     <div class="tile"><div class="label">to follow up</div><div class="value" id="incomplete">0</div></div>
+    <div class="tile"><div class="label">received ₹</div><div class="value" id="received">0</div></div>
   </div>
   <h2>needs your approval <button class="reset" id="reset">reset demo</button></h2>
   <div id="approvals" class="empty">nothing pending</div>
   <h2>today's entries</h2>
   <table><thead><tr><th>buyer</th><th>fish</th><th>kg</th><th>rate</th><th>₹</th><th>pay</th><th>state</th></tr></thead><tbody id="entries"></tbody></table>
+  <h2>dues by buyer</h2>
+  <table><tbody id="dues"></tbody></table>
   <h2>stock left</h2>
   <table><tbody id="stock"></tbody></table>
 </main>
@@ -49,6 +52,8 @@ async function refresh() {
   const [summary, approvals, entries] = await Promise.all(["/api/summary", "/api/approvals", "/api/entries"].map(url => fetch(url).then(r => r.json())));
   $("sales").textContent = summary.entries_committed; $("cash").textContent = summary.cash_total;
   $("credit").textContent = summary.credit_total; $("incomplete").textContent = summary.incomplete_entries;
+  $("received").textContent = summary.payments_received ?? 0;
+  $("dues").innerHTML = Object.entries(summary.dues || {}).map(([name, due]) => `<tr><td>${name}</td><td>₹${due}${due < 0 ? " (advance)" : ""}</td></tr>`).join("");
   $("stock").innerHTML = Object.entries(summary.stock_left).map(([fish, kg]) => `<tr><td>${fish}</td><td>${kg} kg</td></tr>`).join("");
   $("approvals").className = approvals.length ? "" : "empty";
   $("approvals").innerHTML = approvals.length ? approvals.map(a => `<div class="approval">

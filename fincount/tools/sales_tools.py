@@ -12,13 +12,15 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from fincount.domain.lifecycle import assert_commit_gate_open, transition
+from fincount.domain.lifecycle import CommitGateError, assert_commit_gate_open, transition
 from fincount.domain.models import (
     ActionLogLine,
     ApprovalStatus,
     EntryState,
     OwnerApproval,
+    Payment,
     PaymentMode,
+    PaymentStatus,
     SaleEntry,
 )
 from fincount.domain.rules import (
@@ -26,6 +28,7 @@ from fincount.domain.rules import (
     find_stock_item,
     is_duplicate,
     needs_explicit_confirmation,
+    payment_read_back,
     read_back_phrase,
 )
 from fincount.domain.store import SalesStore
@@ -53,6 +56,10 @@ class SalesTools:
             self.check_buyer_credit,
             self.flag_incomplete_entry,
             self.cancel_last_entry,
+            self.record_payment,
+            self.confirm_payment,
+            self.list_incomplete_entries,
+            self.reopen_entry,
             self.generate_day_summary,
         ]
 
@@ -237,11 +244,32 @@ class SalesTools:
 
     # ---- follow-up mode --------------------------------------------------------
 
-    def list_incomplete_entries(self) -> list[SaleEntry]:
+    def incomplete_entries(self) -> list[SaleEntry]:
         return [entry for entry in self._store.list_entries() if entry.state == EntryState.FLAGGED_INCOMPLETE]
 
+    def list_incomplete_entries(self) -> dict:
+        """Follow-up mode, after the rush: the entries parked with missing details.
+        For each one, call reopen_entry, ask the trader only for the missing fields in
+        one short question, then correct_sale, read back, and confirm."""
+        started = time.perf_counter()
+        entries = [
+            {
+                "entry_id": entry.entry_id,
+                "read_back": read_back_phrase(entry, self._language),
+                "missing_fields": entry.missing_fields(),
+            }
+            for entry in self.incomplete_entries()
+        ]
+        result = {"count": len(entries), "entries": entries}
+        self._log("list_incomplete_entries", None, result, started)
+        return result
+
     def reopen_entry(self, entry_id: str) -> dict:
-        """Bring a flagged entry back to draft so follow-up mode can complete it."""
+        """Bring a flagged entry back to draft so follow-up mode can complete it.
+
+        Args:
+            entry_id: an entry_id from list_incomplete_entries.
+        """
         started = time.perf_counter()
         entry = transition(self._require_entry(entry_id), EntryState.DRAFTED, self._clock())
         self._store.save_entry(entry)
@@ -255,16 +283,96 @@ class SalesTools:
         committed = [entry for entry in self._store.list_entries() if entry.state == EntryState.COMMITTED]
         cash_total = sum(entry.total_amount() or 0 for entry in committed if not entry.is_credit())
         credit_total = sum(entry.total_amount() or 0 for entry in committed if entry.is_credit())
+        settled = [p for p in self._store.list_payments() if p.status == PaymentStatus.SETTLED]
         result = {
             "entries_committed": len(committed),
             "cash_total": round(cash_total, 2),
             "credit_total": round(credit_total, 2),
+            "payments_received": round(sum(p.amount for p in settled), 2),
             "pending_approvals": len(self._store.list_pending_approvals()),
-            "incomplete_entries": len(self.list_incomplete_entries()),
+            "incomplete_entries": len(self.incomplete_entries()),
             "stock_left": {item.fish_name: item.kilograms_available for item in self._store.list_stock()},
+            "dues": {buyer.name: buyer.outstanding_dues for buyer in self._store.list_buyers()},
         }
         self._log("generate_day_summary", None, result, started)
         return result
+
+    # ---- payments against dues -------------------------------------------------
+
+    def record_payment(self, buyer_name: str, amount: float) -> dict:
+        """The trader says a buyer paid some money against their dues. Nothing is
+        written yet: speak `read_back` word for word, wait for a spoken yes, then
+        call confirm_payment.
+
+        Args:
+            buyer_name: the buyer as the trader said it.
+            amount: rupees received.
+        """
+        started = time.perf_counter()
+        buyer = self._store.get_buyer(buyer_name)
+        if buyer is None:
+            result = {"known_buyer": False, "buyer_name": buyer_name}
+            self._log("record_payment", None, result, started)
+            return result
+        payment = Payment(
+            payment_id=uuid.uuid4().hex[:8],
+            buyer_name=buyer.name,
+            amount=float(amount),
+            created_at=self._clock(),
+            dues_before=buyer.outstanding_dues,
+            dues_after=round(buyer.outstanding_dues - float(amount), 2),
+        )
+        self._store.save_payment(payment)
+        result = {
+            "known_buyer": True,
+            "payment_id": payment.payment_id,
+            "status": payment.status,
+            "read_back": payment_read_back(buyer.name, payment.amount, payment.dues_after, self._language),
+            "dues_before": payment.dues_before,
+            "dues_after": payment.dues_after,
+            "advance": payment.dues_after < 0,
+        }
+        self._log("record_payment", None, result, started)
+        return result
+
+    def record_payment_read_back(self, payment_id: str) -> dict:
+        """Called by the runtime once the read-back audio has been sent. Not a model tool."""
+        payment = self._require_payment(payment_id)
+        payment = payment.model_copy(update={"read_back_spoken_at": self._clock()})
+        self._store.save_payment(payment)
+        return {"payment_id": payment_id, "status": payment.status}
+
+    def confirm_payment(self, payment_id: str) -> dict:
+        """Apply a payment after the trader said yes to the read-back. Refuses in code
+        if the read-back was never spoken.
+
+        Args:
+            payment_id: the payment_id returned by record_payment.
+        """
+        started = time.perf_counter()
+        payment = self._require_payment(payment_id)
+        if payment.status != PaymentStatus.PENDING:
+            raise CommitGateError(f"payment {payment_id} is {payment.status}, not pending")
+        if payment.read_back_spoken_at is None:
+            raise CommitGateError(f"payment {payment_id} was never read back")
+        buyer = self._store.get_buyer(payment.buyer_name)
+        if buyer is None:
+            raise KeyError(f"unknown buyer {payment.buyer_name}")
+        dues_after = round(buyer.outstanding_dues - payment.amount, 2)
+        self._store.save_buyer(buyer.model_copy(update={"outstanding_dues": dues_after}))
+        payment = payment.model_copy(
+            update={"status": PaymentStatus.SETTLED, "settled_at": self._clock(), "dues_after": dues_after}
+        )
+        self._store.save_payment(payment)
+        result = {"payment_id": payment_id, "status": payment.status, "buyer_name": buyer.name, "dues_after": dues_after}
+        self._log("confirm_payment", None, result, started)
+        return result
+
+    def _require_payment(self, payment_id: str) -> Payment:
+        payment = self._store.get_payment(payment_id)
+        if payment is None:
+            raise KeyError(f"unknown payment {payment_id}")
+        return payment
 
     # ---- owner side ------------------------------------------------------------
 

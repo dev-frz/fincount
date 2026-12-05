@@ -97,6 +97,27 @@ class OwnerApproval(BaseModel):
     resolved_at: datetime | None = None
 
 
+class PaymentStatus(StrEnum):
+    PENDING = "pending"
+    SETTLED = "settled"
+    CANCELLED = "cancelled"
+
+
+class Payment(BaseModel):
+    """Money received against a buyer's dues. Settled only after a spoken read-back
+    and a spoken yes, like a sale: it is a credit write."""
+
+    payment_id: str
+    buyer_name: str
+    amount: float
+    created_at: datetime
+    status: PaymentStatus = PaymentStatus.PENDING
+    read_back_spoken_at: datetime | None = None
+    settled_at: datetime | None = None
+    dues_before: float | None = None
+    dues_after: float | None = None
+
+
 class ActionLogLine(BaseModel):
     at: datetime
     action: str

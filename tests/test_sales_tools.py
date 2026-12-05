@@ -1,6 +1,6 @@
 import pytest
 
-from fincount.domain.lifecycle import InvalidTransitionError
+from fincount.domain.lifecycle import CommitGateError, InvalidTransitionError
 from fincount.domain.models import EntryState
 
 
@@ -74,7 +74,10 @@ def test_incomplete_entry_is_flagged_not_committed(tools, store):
     tools.record_read_back(proposed["entry_id"])
     flagged = tools.confirm_sale(proposed["entry_id"], explicit=True)
     assert flagged["state"] == EntryState.FLAGGED_INCOMPLETE
-    assert [entry.entry_id for entry in tools.list_incomplete_entries()] == [proposed["entry_id"]]
+    assert [entry.entry_id for entry in tools.incomplete_entries()] == [proposed["entry_id"]]
+    listed = tools.list_incomplete_entries()
+    assert listed["count"] == 1
+    assert listed["entries"][0]["missing_fields"] == ["rate_per_kilogram", "payment_mode"]
 
 
 def test_follow_up_completes_a_flagged_entry(tools, store):
@@ -147,3 +150,36 @@ def test_only_rush_tools_are_exposed_to_the_model(tools):
     assert "record_read_back" not in names
     assert "resolve_owner_approval" not in names
     assert {"propose_sale", "confirm_sale", "correct_sale", "cancel_last_entry"} <= names
+
+
+def test_payment_needs_a_read_back_before_it_touches_dues(tools, store):
+    pending = tools.record_payment("Selvi", 600)
+    assert pending["read_back"] == "Selvi 600 kuduthanga. Baaki 400"
+    assert store.get_buyer("Selvi").outstanding_dues == 1000
+    with pytest.raises(CommitGateError, match="never read back"):
+        tools.confirm_payment(pending["payment_id"])
+    tools.record_payment_read_back(pending["payment_id"])
+    settled = tools.confirm_payment(pending["payment_id"])
+    assert settled["status"] == "settled"
+    assert store.get_buyer("Selvi").outstanding_dues == 400
+    with pytest.raises(CommitGateError, match="not pending"):
+        tools.confirm_payment(pending["payment_id"])
+
+
+def test_payment_above_dues_is_an_advance(tools, store):
+    pending = tools.record_payment("Selvi", 1500)
+    assert pending["advance"] is True and pending["dues_after"] == -500
+
+
+def test_payment_from_unknown_buyer_is_not_recorded(tools, store):
+    assert tools.record_payment("Nobody", 100) == {"known_buyer": False, "buyer_name": "Nobody"}
+    assert store.list_payments() == []
+
+
+def test_summary_includes_payments_and_dues(tools, store):
+    pending = tools.record_payment("Kumar", 900)
+    tools.record_payment_read_back(pending["payment_id"])
+    tools.confirm_payment(pending["payment_id"])
+    summary = tools.generate_day_summary()
+    assert summary["payments_received"] == 900
+    assert summary["dues"] == {"Kumar": 1000, "Selvi": 1000}
