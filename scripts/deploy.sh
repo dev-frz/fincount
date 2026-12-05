@@ -37,4 +37,4 @@ URL="$(gcloud run services describe "$SERVICE" --region "$APP_REGION" --format='
 echo
 echo "Trader page: $URL"
 echo "Owner page:  $URL/owner"
-echo "Health:      $URL/healthz"
+echo "Health:      $URL/api/health"

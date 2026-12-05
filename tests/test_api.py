@@ -19,7 +19,7 @@ def held_credit_sale() -> dict:
 
 
 def test_pages_and_health(client):
-    assert client.get("/healthz").json() == {"ok": True}
+    assert client.get("/api/health").json() == {"ok": True}
     assert "hold to talk" in client.get("/").text
     assert "needs your approval" in client.get("/owner").text
 

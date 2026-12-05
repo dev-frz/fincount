@@ -71,7 +71,7 @@ def owner_page() -> FileResponse:
     return FileResponse(STATIC / "owner.html")
 
 
-@app.get("/healthz")
+@app.get("/api/health")
 def health() -> dict:
     return {"ok": True}
 
