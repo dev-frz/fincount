@@ -5,6 +5,7 @@ description = "Voice sales capture for wholesale fish traders: business core, to
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.0",
+    "audioop-lts; python_version >= '3.13'",
 ]
 
 [project.optional-dependencies]
