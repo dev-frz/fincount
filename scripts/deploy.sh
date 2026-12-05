@@ -5,7 +5,8 @@ set -euo pipefail
 
 set -a; source .env; set +a
 : "${GOOGLE_CLOUD_PROJECT:?set GOOGLE_CLOUD_PROJECT in .env}"
-REGION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
+APP_REGION="${CLOUD_RUN_REGION:-asia-south1}"
+MODEL_LOCATION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
 MODEL="${FINCOUNT_LIVE_MODEL:-gemini-live-2.5-flash-native-audio}"
 SERVICE="fincount"
 
@@ -16,19 +17,19 @@ echo "Granting Vertex AI access to the Cloud Run runtime account (idempotent)...
 gcloud projects add-iam-policy-binding "$GOOGLE_CLOUD_PROJECT" \
   --member="serviceAccount:${RUNTIME_ACCOUNT}" --role="roles/aiplatform.user" --quiet >/dev/null
 
-echo "Deploying $SERVICE to $REGION..."
+echo "Deploying $SERVICE to $APP_REGION (model in $MODEL_LOCATION)..."
 gcloud run deploy "$SERVICE" \
   --source . \
-  --region "$REGION" \
+  --region "$APP_REGION" \
   --allow-unauthenticated \
   --session-affinity \
   --min-instances 1 \
   --max-instances 3 \
   --memory 1Gi \
   --timeout 3600 \
-  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},GOOGLE_CLOUD_LOCATION=${REGION},FINCOUNT_LIVE_MODEL=${MODEL}"
+  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},GOOGLE_CLOUD_LOCATION=${MODEL_LOCATION},FINCOUNT_LIVE_MODEL=${MODEL}"
 
-URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')"
+URL="$(gcloud run services describe "$SERVICE" --region "$APP_REGION" --format='value(status.url)')"
 echo
 echo "Trader page: $URL"
 echo "Owner page:  $URL/owner"

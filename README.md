@@ -73,21 +73,19 @@ or HTTPS, so on a phone use the Cloud Run URL.
 
 ## Deploy to Cloud Run
 
-From the Cloud Run console: Create service, "Continuously deploy from a
-repository", connect `dev-frz/fincount`, build type Dockerfile, region
-`us-central1`, allow unauthenticated invocations, and set these variables:
-
-```
-GOOGLE_GENAI_USE_VERTEXAI=TRUE
-GOOGLE_CLOUD_PROJECT=<project id>
-GOOGLE_CLOUD_LOCATION=us-central1
-FINCOUNT_LIVE_MODEL=<verified live model id>
+```bash
+scripts/setup_gcp.sh <project-id>   # once: APIs, credentials, Firestore, .env
+python scripts/check_gcp.py          # proves credentials, the model and its region
+scripts/deploy.sh                    # builds from source, prints the URLs
 ```
 
-Give the service's runtime service account the Vertex AI User role. Session
-affinity on, minimum instances 1 for the demo so the first call is not a cold
-start. The prototype keeps sales in memory per instance; Firestore is the next
-step.
+Two regions, on purpose. The app and Firestore run in `CLOUD_RUN_REGION`
+(asia-south1, Mumbai) so the trader's phone has a short hop. The Live
+native-audio model is only served from US and EU regions, so
+`GOOGLE_CLOUD_LOCATION` stays us-central1 and Cloud Run reaches it over
+Google's backbone. The deploy script sets session affinity and one minimum
+instance so a WebSocket stays on one warm instance for a whole rush. The
+prototype keeps sales in memory per instance; Firestore is the next step.
 
 ## Next
 
