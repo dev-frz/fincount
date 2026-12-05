@@ -87,6 +87,21 @@ Google's backbone. The deploy script sets session affinity and one minimum
 instance so a WebSocket stays on one warm instance for a whole rush. The
 prototype keeps sales in memory per instance; Firestore is the next step.
 
+## Latency and noise harness
+
+No microphone needed, runs against the deployed server, repeatable.
+
+1. Record each entry as a clean clip on your phone, and separately a minute of
+   market noise. Convert to 16 kHz mono WAV:
+   `ffmpeg -i clip.m4a -ac 1 -ar 16000 -sample_fmt s16 recordings/clean/01_selvi_sankara.wav`
+2. Describe what each clip says in `recordings/clean/entries.json`
+   (see `entries.example.json`).
+3. Mix: `python scripts/mix_noise.py --noise recordings/noise/market.wav --snr 20 10 0`
+4. Run per condition: `python scripts/run_latency.py recordings/mixed/clean`,
+   then `10db`, then `0db`. Each prints a markdown row with p50 and p95
+   latency (end of audio to first reply byte, at the client) and per-field
+   accuracy for buyer, fish, kilograms, rate and payment mode.
+
 ## Next
 
 1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.

@@ -1,0 +1,5 @@
+[
+  {"file": "01_selvi_sankara.wav", "buyer_name": "Selvi", "fish_name": "sankara", "kilograms": 10, "rate_per_kilogram": 380, "payment_mode": "credit"},
+  {"file": "02_kumar_vanjaram.wav", "buyer_name": "Kumar", "fish_name": "vanjaram", "kilograms": 5, "rate_per_kilogram": 650, "payment_mode": "cash"},
+  {"file": "03_raja_vaaval.wav", "buyer_name": "Raja", "fish_name": "vaaval", "kilograms": 8, "rate_per_kilogram": 420, "payment_mode": "credit"}
+]

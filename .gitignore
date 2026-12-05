@@ -11,5 +11,7 @@ __pycache__/
 node_modules/
 .next/
 dist/
-harness/recordings/
+recordings/**/*.wav
+recordings/**/entries.json
+recordings/mixed/
 build/
