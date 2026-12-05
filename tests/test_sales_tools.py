@@ -224,3 +224,15 @@ def test_owner_sets_base_rate_and_summary_shows_opening_sold_left(tools, store, 
     tools.record_read_back(proposed["entry_id"])
     assert tools.confirm_sale(proposed["entry_id"])["committed"] is True
     assert tools.generate_day_summary()["stock"]["sankara"] == {"opening": 100, "sold": 10, "left": 90, "base_rate": None}
+
+
+def test_confirming_a_held_entry_again_creates_no_second_approval(tools, store, selvi_credit_sale):
+    proposed = tools.propose_sale(**{**selvi_credit_sale, "payment_mode": "cash", "rate_per_kilogram": 300})
+    tools.record_read_back(proposed["entry_id"])
+    first = tools.confirm_sale(proposed["entry_id"], explicit=False)   # silence timer
+    second = tools.confirm_sale(proposed["entry_id"], explicit=True)   # then the trader says yes
+    assert first["state"] == EntryState.HELD_FOR_APPROVAL
+    assert second["committed"] is False and "already waiting" in second["reason"]
+    assert len(store.list_pending_approvals()) == 1
+    tools.resolve_owner_approval(first["approval_id"], approved=True)
+    assert tools.confirm_sale(proposed["entry_id"], explicit=True)["reason"] == "already committed"

@@ -427,6 +427,12 @@ class SalesTools:
     # ---- internals -------------------------------------------------------------
 
     def _route_confirmation(self, entry: SaleEntry, explicit: bool) -> dict:
+        if entry.state == EntryState.HELD_FOR_APPROVAL:
+            return {"entry_id": entry.entry_id, "state": entry.state, "committed": False,
+                    "reason": "already waiting for the owner's approval"}
+        if entry.state == EntryState.COMMITTED:
+            return {"entry_id": entry.entry_id, "state": entry.state, "committed": True,
+                    "reason": "already committed"}
         if not entry.is_complete():
             entry = transition(entry, EntryState.FLAGGED_INCOMPLETE, self._clock())
             self._store.save_entry(entry)
@@ -465,6 +471,7 @@ class SalesTools:
             details.update(rate_per_kilogram=entry.rate_per_kilogram, base_rate=item.base_rate, fish_name=item.fish_name)
         if not reasons:
             return None
+        entry = transition(entry, EntryState.HELD_FOR_APPROVAL, self._clock())
         approval = OwnerApproval(
             approval_id=uuid.uuid4().hex[:8],
             entry_id=entry.entry_id,
@@ -475,7 +482,6 @@ class SalesTools:
             **{k: v for k, v in details.items() if k != "over_limit_by"},
         )
         self._store.save_approval(approval)
-        entry = transition(entry, EntryState.HELD_FOR_APPROVAL, self._clock())
         entry = entry.model_copy(update={"approval_id": approval.approval_id})
         self._store.save_entry(entry)
         return {
