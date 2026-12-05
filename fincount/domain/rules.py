@@ -55,6 +55,12 @@ def find_stock_item(spoken_name: str, stock: list[StockItem]) -> StockItem | Non
     return None
 
 
+def is_below_base_rate(entry: SaleEntry, item: StockItem | None) -> bool:
+    if item is None or item.base_rate is None or entry.rate_per_kilogram is None:
+        return False
+    return entry.rate_per_kilogram < item.base_rate
+
+
 def is_duplicate(candidate: SaleEntry, recent_entries: list[SaleEntry]) -> bool:
     return any(_same_sale(candidate, earlier) for earlier in recent_entries)
 

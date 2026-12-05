@@ -28,8 +28,8 @@ def store() -> InMemoryStore:
     seeded = InMemoryStore()
     seeded.save_buyer(Buyer(name="Selvi", credit_limit=5000, outstanding_dues=1000))
     seeded.save_buyer(Buyer(name="Kumar", credit_limit=2000, outstanding_dues=1900))
-    seeded.save_stock_item(StockItem(fish_name="sankara", kilograms_available=100, aliases=["red snapper", "sangara"]))
-    seeded.save_stock_item(StockItem(fish_name="vanjaram", kilograms_available=40, aliases=["seer fish"]))
+    seeded.save_stock_item(StockItem(fish_name="sankara", kilograms_available=100, opening_kilograms=100, base_rate=350, aliases=["red snapper", "sangara"]))
+    seeded.save_stock_item(StockItem(fish_name="vanjaram", kilograms_available=40, opening_kilograms=40, base_rate=600, aliases=["seer fish"]))
     return seeded
 
 

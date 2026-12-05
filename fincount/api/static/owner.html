@@ -25,6 +25,9 @@
   th { color:var(--muted); font-weight:500; font-size:12px; }
   .empty { color:var(--muted); font-size:14px; }
   .reset { float:right; background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:4px 10px; font-size:12px; }
+  .rate { width:70px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; font-size:14px; }
+  .save { background:var(--line); color:var(--text); border:0; border-radius:6px; padding:6px 10px; font-size:12px; }
+  .reason { display:inline-block; font-size:11px; padding:2px 8px; border-radius:999px; background:var(--hold); color:#04101f; margin-right:4px; }
 </style>
 </head>
 <body>
@@ -43,8 +46,8 @@
   <table><thead><tr><th>buyer</th><th>fish</th><th>kg</th><th>rate</th><th>₹</th><th>pay</th><th>state</th></tr></thead><tbody id="entries"></tbody></table>
   <h2>dues by buyer</h2>
   <table><tbody id="dues"></tbody></table>
-  <h2>stock left</h2>
-  <table><tbody id="stock"></tbody></table>
+  <h2>stock and base price</h2>
+  <table><thead><tr><th>fish</th><th>opening</th><th>sold</th><th>left</th><th>base ₹/kg</th><th></th></tr></thead><tbody id="stock"></tbody></table>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -54,15 +57,28 @@ async function refresh() {
   $("credit").textContent = summary.credit_total; $("incomplete").textContent = summary.incomplete_entries;
   $("received").textContent = summary.payments_received ?? 0;
   $("dues").innerHTML = Object.entries(summary.dues || {}).map(([name, due]) => `<tr><td>${name}</td><td>₹${due}${due < 0 ? " (advance)" : ""}</td></tr>`).join("");
-  $("stock").innerHTML = Object.entries(summary.stock_left).map(([fish, kg]) => `<tr><td>${fish}</td><td>${kg} kg</td></tr>`).join("");
+  $("stock").innerHTML = Object.entries(summary.stock || {}).map(([fish, s]) => `<tr><td>${fish}</td><td>${s.opening ?? "-"}</td><td>${s.sold ?? "-"}</td><td><b>${s.left}</b></td>
+      <td><input class="rate" id="rate-${fish}" type="number" value="${s.base_rate ?? ""}" placeholder="none"></td>
+      <td><button class="save" onclick="setBase('${fish}')">set</button></td></tr>`).join("");
   $("approvals").className = approvals.length ? "" : "empty";
   $("approvals").innerHTML = approvals.length ? approvals.map(a => `<div class="approval">
       <div class="amount">${a.buyer_name} · ₹${a.amount}</div>
-      <div class="why">dues would become ₹${a.projected_dues}, limit ₹${a.credit_limit}</div>
+      <div class="why">${why(a)}</div>
       <button class="approve" onclick="decide('${a.approval_id}', true)">approve</button>
       <button class="reject" onclick="decide('${a.approval_id}', false)">reject</button></div>`).join("") : "nothing pending";
   $("entries").innerHTML = entries.slice().reverse().map(e => `<tr><td>${e.buyer_name ?? "?"}</td><td>${e.fish_name ?? "?"}</td><td>${e.kilograms ?? "?"}</td>
       <td>${e.rate_per_kilogram ?? "?"}</td><td>${e.total_amount ?? "?"}</td><td>${e.payment_mode ?? "?"}</td><td>${e.state.replace(/_/g, " ")}</td></tr>`).join("");
+}
+function why(a) {
+  const parts = [];
+  if ((a.reasons || []).includes("credit_over_limit")) parts.push(`<span class="reason">credit over limit</span> dues would become ₹${a.projected_dues}, limit ₹${a.credit_limit}`);
+  if ((a.reasons || []).includes("below_base_rate")) parts.push(`<span class="reason">below base price</span> ${a.fish_name} at ₹${a.rate_per_kilogram}/kg, base ₹${a.base_rate}`);
+  return parts.join("<br>") || "needs approval";
+}
+async function setBase(fish) {
+  const value = document.getElementById(`rate-${fish}`).value;
+  await fetch(`/api/stock/${fish}/base-rate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ base_rate: value === "" ? null : Number(value) }) });
+  refresh();
 }
 async function decide(id, approved) {
   await fetch(`/api/approvals/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approved }) });

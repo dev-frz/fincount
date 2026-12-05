@@ -77,7 +77,14 @@ class Buyer(BaseModel):
 class StockItem(BaseModel):
     fish_name: str
     kilograms_available: float
+    opening_kilograms: float | None = None  # what the stall started the morning with
+    base_rate: float | None = None  # minimum rupees per kilogram the owner allows without approval
     aliases: list[str] = Field(default_factory=list)
+
+    def kilograms_sold(self) -> float | None:
+        if self.opening_kilograms is None:
+            return None
+        return round(self.opening_kilograms - self.kilograms_available, 3)
 
     def matches(self, spoken_name: str) -> bool:
         wanted = spoken_name.strip().lower()
@@ -85,13 +92,22 @@ class StockItem(BaseModel):
         return wanted in candidates
 
 
+class ApprovalReason(StrEnum):
+    CREDIT_OVER_LIMIT = "credit_over_limit"
+    BELOW_BASE_RATE = "below_base_rate"
+
+
 class OwnerApproval(BaseModel):
     approval_id: str
     entry_id: str
     buyer_name: str
     amount: float
-    projected_dues: float
-    credit_limit: float
+    reasons: list[ApprovalReason] = Field(default_factory=list)
+    projected_dues: float | None = None
+    credit_limit: float | None = None
+    rate_per_kilogram: float | None = None
+    base_rate: float | None = None
+    fish_name: str | None = None
     status: ApprovalStatus = ApprovalStatus.PENDING
     requested_at: datetime
     resolved_at: datetime | None = None

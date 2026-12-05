@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from fincount.domain.lifecycle import CommitGateError, InvalidTransitionError, assert_commit_gate_open, transition
 from fincount.domain.models import (
     ActionLogLine,
+    ApprovalReason,
     ApprovalStatus,
     EntryState,
     OwnerApproval,
@@ -27,6 +28,7 @@ from fincount.domain.rules import (
     decide_credit,
     find_buyer,
     find_stock_item,
+    is_below_base_rate,
     is_duplicate,
     needs_explicit_confirmation,
     payment_read_back,
@@ -97,6 +99,7 @@ class SalesTools:
         )
         duplicate = is_duplicate(entry, self._store.list_entries())
         self._store.save_entry(entry)
+        item = find_stock_item(entry.fish_name or "", self._store.list_stock())
         result = {
             "entry_id": entry.entry_id,
             "state": entry.state,
@@ -104,6 +107,8 @@ class SalesTools:
             "missing_fields": entry.missing_fields(),
             "possible_duplicate": duplicate,
             "needs_explicit_confirmation": needs_explicit_confirmation(entry),
+            "below_base_rate": is_below_base_rate(entry, item),
+            "base_rate": item.base_rate if item is not None else None,
         }
         self._log("propose_sale", entry.entry_id, result, started)
         return result
@@ -301,6 +306,15 @@ class SalesTools:
             "pending_approvals": len(self._store.list_pending_approvals()),
             "incomplete_entries": len(self.incomplete_entries()),
             "stock_left": {item.fish_name: item.kilograms_available for item in self._store.list_stock()},
+            "stock": {
+                item.fish_name: {
+                    "opening": item.opening_kilograms,
+                    "sold": item.kilograms_sold(),
+                    "left": item.kilograms_available,
+                    "base_rate": item.base_rate,
+                }
+                for item in self._store.list_stock()
+            },
             "dues": {buyer.name: buyer.outstanding_dues for buyer in self._store.list_buyers()},
         }
         self._log("generate_day_summary", None, result, started)
@@ -424,31 +438,41 @@ class SalesTools:
                 "committed": False,
                 "reason": "credit sale needs a spoken confirmation",
             }
-        if entry.is_credit():
-            held = self._hold_if_over_limit(entry)
-            if held is not None:
-                return held
+        held = self._hold_for_owner_if_needed(entry)
+        if held is not None:
+            return held
         entry = transition(entry, EntryState.CONFIRMED, self._clock())
         entry = self._commit(entry)
         self._store.save_entry(entry)
         return {"entry_id": entry.entry_id, "state": entry.state, "committed": True}
 
-    def _hold_if_over_limit(self, entry: SaleEntry) -> dict | None:
-        buyer = self._find_buyer(entry.buyer_name or "")
+    def _hold_for_owner_if_needed(self, entry: SaleEntry) -> dict | None:
+        """Two things need the owner: credit that would pass the buyer's limit, and a
+        rate below the fish's base price. Either or both go into one approval."""
         amount = entry.total_amount() or 0.0
-        if buyer is None:
-            return None
-        decision = decide_credit(buyer, amount)
-        if decision.within_limit:
+        reasons: list[ApprovalReason] = []
+        details: dict = {}
+        buyer = self._find_buyer(entry.buyer_name or "")
+        if entry.is_credit() and buyer is not None:
+            decision = decide_credit(buyer, amount)
+            if not decision.within_limit:
+                reasons.append(ApprovalReason.CREDIT_OVER_LIMIT)
+                details.update(projected_dues=decision.projected_dues, credit_limit=buyer.credit_limit,
+                               over_limit_by=-decision.headroom_after)
+        item = find_stock_item(entry.fish_name or "", self._store.list_stock())
+        if is_below_base_rate(entry, item):
+            reasons.append(ApprovalReason.BELOW_BASE_RATE)
+            details.update(rate_per_kilogram=entry.rate_per_kilogram, base_rate=item.base_rate, fish_name=item.fish_name)
+        if not reasons:
             return None
         approval = OwnerApproval(
             approval_id=uuid.uuid4().hex[:8],
             entry_id=entry.entry_id,
-            buyer_name=buyer.name,
+            buyer_name=buyer.name if buyer is not None else (entry.buyer_name or "unknown"),
             amount=amount,
-            projected_dues=decision.projected_dues,
-            credit_limit=buyer.credit_limit,
+            reasons=reasons,
             requested_at=self._clock(),
+            **{k: v for k, v in details.items() if k != "over_limit_by"},
         )
         self._store.save_approval(approval)
         entry = transition(entry, EntryState.HELD_FOR_APPROVAL, self._clock())
@@ -459,8 +483,20 @@ class SalesTools:
             "state": entry.state,
             "committed": False,
             "approval_id": approval.approval_id,
-            "over_limit_by": -decision.headroom_after,
+            "reasons": [reason.value for reason in reasons],
+            **details,
         }
+
+    def set_base_rate(self, fish_name: str, base_rate: float | None) -> dict:
+        """Owner sets the minimum rate for a fish. Not a model tool."""
+        started = time.perf_counter()
+        item = find_stock_item(fish_name, self._store.list_stock())
+        if item is None:
+            raise KeyError(f"unknown fish {fish_name}")
+        self._store.save_stock_item(item.model_copy(update={"base_rate": base_rate}))
+        result = {"fish_name": item.fish_name, "base_rate": base_rate}
+        self._log("set_base_rate", None, result, started)
+        return result
 
     def _commit(self, entry: SaleEntry) -> SaleEntry:
         """The only path that writes stock and dues."""

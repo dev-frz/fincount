@@ -192,3 +192,35 @@ def test_credit_sale_to_selvi_akka_updates_selvis_dues(tools, store, selvi_credi
     assert store.get_buyer("Selvi").outstanding_dues == 4800
     payment = tools.record_payment("selvi AKKA", 800)
     assert payment["known_buyer"] is True and payment["dues_after"] == 4000
+
+
+def test_cash_sale_below_base_price_waits_for_the_owner_even_on_silence(tools, store, selvi_credit_sale):
+    proposed = tools.propose_sale(**{**selvi_credit_sale, "payment_mode": "cash", "rate_per_kilogram": 300})
+    assert proposed["below_base_rate"] is True and proposed["base_rate"] == 350
+    tools.record_read_back(proposed["entry_id"])
+    held = tools.confirm_sale(proposed["entry_id"], explicit=False)
+    assert held["state"] == EntryState.HELD_FOR_APPROVAL
+    assert held["reasons"] == ["below_base_rate"]
+    assert stock_left(store, "sankara") == 100
+    approval = store.get_approval(held["approval_id"])
+    assert approval.fish_name == "sankara" and approval.rate_per_kilogram == 300 and approval.base_rate == 350
+    tools.resolve_owner_approval(held["approval_id"], approved=True)
+    assert stock_left(store, "sankara") == 90
+
+
+def test_over_limit_and_below_base_make_one_approval_with_both_reasons(tools, store, selvi_credit_sale):
+    proposed = tools.propose_sale(**{**selvi_credit_sale, "buyer_name": "Kumar", "kilograms": 2, "rate_per_kilogram": 300})
+    tools.record_read_back(proposed["entry_id"])
+    held = tools.confirm_sale(proposed["entry_id"], explicit=True)
+    assert held["reasons"] == ["credit_over_limit", "below_base_rate"]
+    assert len(store.list_pending_approvals()) == 1
+
+
+def test_owner_sets_base_rate_and_summary_shows_opening_sold_left(tools, store, selvi_credit_sale):
+    tools.set_base_rate("red snapper", 390)
+    proposed = tools.propose_sale(**{**selvi_credit_sale, "payment_mode": "cash"})
+    assert proposed["below_base_rate"] is True
+    tools.set_base_rate("sankara", None)
+    tools.record_read_back(proposed["entry_id"])
+    assert tools.confirm_sale(proposed["entry_id"])["committed"] is True
+    assert tools.generate_day_summary()["stock"]["sankara"] == {"opening": 100, "sold": 10, "left": 90, "base_rate": None}

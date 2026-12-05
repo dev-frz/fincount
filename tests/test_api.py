@@ -75,3 +75,10 @@ def test_settings_are_normalized_and_tools_share_one_store(client):
 def test_trader_page_has_the_setup_sheet(client):
     page = client.get("/").text
     assert 'name="lang"' in page and 'name="confirm"' in page
+
+
+def test_owner_can_set_a_base_rate_over_http(client):
+    assert client.post("/api/stock/sankara/base-rate", json={"base_rate": 400}).json() == {"fish_name": "sankara", "base_rate": 400}
+    assert client.get("/api/summary").json()["stock"]["sankara"]["base_rate"] == 400
+    assert client.post("/api/stock/nope/base-rate", json={"base_rate": 1}).status_code == 404
+    assert "base ₹/kg" in client.get("/owner").text

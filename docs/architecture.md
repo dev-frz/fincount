@@ -35,8 +35,8 @@ sequenceDiagram
         G->>S: correct_sale(entry_id, kilograms=12)
         S->>D: back to DRAFTED, read-back stamp cleared
         G-->>T: new read-back
-    else credit over limit
-        S->>D: HELD_FOR_APPROVAL + approval record
+    else credit over limit, or rate below the fish's base price
+        S->>D: HELD_FOR_APPROVAL + approval record with reasons
         Note over T: owner approves or rejects on /owner
     else fields missing
         S->>D: FLAGGED_INCOMPLETE, asked after the rush
@@ -70,9 +70,9 @@ that would push a buyer over their credit limit waits for the owner.
 | Collection | Fields | Notes |
 |---|---|---|
 | buyers | name, credit_limit, outstanding_dues | headroom = limit - dues |
-| stock | fish_name, kilograms_available, aliases | aliases map spoken names (sangara, voval, pomfret) to one canonical fish |
+| stock | fish_name, opening_kilograms, kilograms_available, base_rate, aliases | aliases map spoken names (sangara, voval, pomfret) to one canonical fish; base_rate is the owner's floor price |
 | entries | entry_id, created_at, buyer_name, fish_name, kilograms, rate_per_kilogram, payment_mode, state, read_back_spoken_at, confirmed_at, committed_at, approval_id | the system of record |
-| approvals | approval_id, entry_id, buyer_name, amount, projected_dues, credit_limit, status, requested_at, resolved_at | one per over-limit credit sale |
+| approvals | approval_id, entry_id, buyer_name, amount, reasons, projected_dues, credit_limit, rate_per_kilogram, base_rate, status, requested_at, resolved_at | one per held sale; reasons are credit_over_limit, below_base_rate, or both |
 | action_log | at, action, entry_id, details, duration_milliseconds | every tool call, shown live on the trader page |
 
 ## Tool contracts
