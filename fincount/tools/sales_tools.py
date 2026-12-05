@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from fincount.domain.lifecycle import CommitGateError, assert_commit_gate_open, transition
+from fincount.domain.lifecycle import CommitGateError, InvalidTransitionError, assert_commit_gate_open, transition
 from fincount.domain.models import (
     ActionLogLine,
     ApprovalStatus,
@@ -130,7 +130,15 @@ class SalesTools:
         """
         started = time.perf_counter()
         entry = self._require_entry(entry_id)
-        outcome = self._route_confirmation(entry, explicit)
+        try:
+            outcome = self._route_confirmation(entry, explicit)
+        except (InvalidTransitionError, CommitGateError) as refused:
+            outcome = {
+                "entry_id": entry_id,
+                "state": entry.state,
+                "committed": False,
+                "reason": f"not confirmed: {refused}. Speak the read_back first, then confirm after the trader says yes.",
+            }
         self._log("confirm_sale", entry_id, outcome, started)
         return outcome
 
@@ -352,10 +360,15 @@ class SalesTools:
         """
         started = time.perf_counter()
         payment = self._require_payment(payment_id)
+        refusal = None
         if payment.status != PaymentStatus.PENDING:
-            raise CommitGateError(f"payment {payment_id} is {payment.status}, not pending")
-        if payment.read_back_spoken_at is None:
-            raise CommitGateError(f"payment {payment_id} was never read back")
+            refusal = f"payment is already {payment.status}"
+        elif payment.read_back_spoken_at is None:
+            refusal = "the read_back was not spoken yet. Speak it, wait for yes, then confirm"
+        if refusal is not None:
+            result = {"payment_id": payment_id, "status": payment.status, "settled": False, "reason": refusal}
+            self._log("confirm_payment", None, result, started)
+            return result
         buyer = self._store.get_buyer(payment.buyer_name)
         if buyer is None:
             raise KeyError(f"unknown buyer {payment.buyer_name}")
@@ -365,7 +378,7 @@ class SalesTools:
             update={"status": PaymentStatus.SETTLED, "settled_at": self._clock(), "dues_after": dues_after}
         )
         self._store.save_payment(payment)
-        result = {"payment_id": payment_id, "status": payment.status, "buyer_name": buyer.name, "dues_after": dues_after}
+        result = {"payment_id": payment_id, "status": payment.status, "settled": True, "buyer_name": buyer.name, "dues_after": dues_after}
         self._log("confirm_payment", None, result, started)
         return result
 

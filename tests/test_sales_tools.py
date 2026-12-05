@@ -37,10 +37,11 @@ def test_credit_sale_waits_for_spoken_confirmation(tools, store, selvi_credit_sa
     assert store.get_buyer("Selvi").outstanding_dues == 4800
 
 
-def test_confirm_without_read_back_is_refused(tools, store, selvi_credit_sale):
+def test_confirm_without_read_back_is_refused_with_a_reason(tools, store, selvi_credit_sale):
     proposed = tools.propose_sale(**selvi_credit_sale)
-    with pytest.raises(InvalidTransitionError):
-        tools.confirm_sale(proposed["entry_id"], explicit=True)
+    refused = tools.confirm_sale(proposed["entry_id"], explicit=True)
+    assert refused["committed"] is False and "read_back" in refused["reason"]
+    assert store.get_entry(proposed["entry_id"]).state == EntryState.DRAFTED
     assert stock_left(store, "sankara") == 100
 
 
@@ -98,8 +99,7 @@ def test_spoken_correction_requires_a_fresh_read_back(tools, store, selvi_credit
     corrected = tools.correct_sale(proposed["entry_id"], kilograms=12)
     assert corrected["changed"] == ["kilograms"]
     assert corrected["read_back"].startswith("Selvi-ku sankara 12 kilo")
-    with pytest.raises(InvalidTransitionError):
-        tools.confirm_sale(proposed["entry_id"], explicit=True)
+    assert tools.confirm_sale(proposed["entry_id"], explicit=True)["committed"] is False
 
 
 def test_cancel_last_entry_reverses_a_commit(tools, store, selvi_credit_sale):
@@ -156,14 +156,13 @@ def test_payment_needs_a_read_back_before_it_touches_dues(tools, store):
     pending = tools.record_payment("Selvi", 600)
     assert pending["read_back"] == "Selvi 600 kuduthanga. Baaki 400"
     assert store.get_buyer("Selvi").outstanding_dues == 1000
-    with pytest.raises(CommitGateError, match="never read back"):
-        tools.confirm_payment(pending["payment_id"])
+    refused = tools.confirm_payment(pending["payment_id"])
+    assert refused["settled"] is False and "read_back" in refused["reason"]
     tools.record_payment_read_back(pending["payment_id"])
     settled = tools.confirm_payment(pending["payment_id"])
-    assert settled["status"] == "settled"
+    assert settled["status"] == "settled" and settled["settled"] is True
     assert store.get_buyer("Selvi").outstanding_dues == 400
-    with pytest.raises(CommitGateError, match="not pending"):
-        tools.confirm_payment(pending["payment_id"])
+    assert tools.confirm_payment(pending["payment_id"])["reason"] == "payment is already settled"
 
 
 def test_payment_above_dues_is_an_advance(tools, store):
