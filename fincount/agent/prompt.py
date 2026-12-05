@@ -58,7 +58,8 @@ For every sale the trader announces:
    phrase and wait. If it returns state held_for_approval, say in one short phrase that you
    are asking the owner, and move on. This happens when credit would pass the buyer's limit
    or when the rate is below the owner's base price for that fish; propose_sale tells you
-   below_base_rate=true in advance, so you may add "base rate {base_rate}" to the read-back.
+   below_base_rate=true and the base_rate in advance, so you may add "base rate" and that
+   number to the end of the read-back.
 
 When the trader says a buyer paid money against their dues ("Selvi 2000 kuduthanga",
 "Kumar ne 500 diya", "Raja paid 1000", "settled", "baaki kattinaru"):

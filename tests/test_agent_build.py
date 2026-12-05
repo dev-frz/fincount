@@ -33,3 +33,11 @@ def test_prompt_and_voice_follow_the_trader_language(tools):
     assert build_run_config(language="hi").speech_config.language_code == "hi-IN"
     assert build_run_config(language="en").speech_config.language_code == "en-IN"
     assert normalize_language("fr") == "ta" and normalize_language(None) == "ta"
+
+
+def test_instructions_contain_no_template_placeholders():
+    """ADK reads {name} in an instruction as a session-state variable and raises if it is
+    missing, which kills the live session. Braces must never appear in the prompt."""
+    import re
+    for language in ("ta", "hi", "en"):
+        assert not re.search(r"[{}]", rush_mode_instruction(language)), language
