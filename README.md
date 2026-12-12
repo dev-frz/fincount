@@ -2,10 +2,36 @@
 
 [![tests](https://github.com/dev-frz/fincount/actions/workflows/tests.yml/badge.svg)](https://github.com/dev-frz/fincount/actions/workflows/tests.yml)
 
-Voice sales capture for wholesale fish traders. This package holds the parts that
-need no microphone and no credits: the entry lifecycle, business rules, the agent's
-tools and their tests. The ADK agent, the FastAPI server and the Next.js PWA plug
-in around it.
+A voice agent that keeps the books for a wholesale fish trader while the trader
+is selling. Sales happen between 5 and 7 am, with wet hands and heavy noise; the
+accounts are written around 11 am from memory, and by then weights, rates and
+credit are half guesses. With FinCount the trader holds a button and says the
+sale in Tamil, Tanglish, Hindi or English. A Gemini Live agent drafts the entry,
+reads it back in under two seconds, and writes stock and credit only after the
+trader confirms.
+
+Built for Build with Google Gemini (problem statement 02, voice-driven agentic
+workflow automation): Gemini Live API on Vertex AI, a Python agent on the Agent
+Development Kit, FastAPI on Cloud Run, two plain web pages for the trader and
+the owner.
+
+## What to say
+
+The demo starts with three buyers (Selvi, Kumar, Raja) and four fish (sankara,
+vanjaram, vaaval, nethili). Hold the green button, speak, release.
+
+| Say | What happens |
+|---|---|
+| "Selvi akka-ku sankara 10 kilo, 380 rate, kadan", then "sari" | Read-back, then a credit sale is committed; stock and dues change |
+| "illa, 12 kilo" after any read-back | Spoken correction, a fresh read-back, nothing written yet |
+| "Kumar-ku vanjaram 2 kilo, 800 rate, kadan", then "sari" | Over Kumar's credit limit: held until the owner approves on `/owner` |
+| "Raja-ku vaaval 5 kilo, 300 rate, rokkam" | Below the base price for vaaval: also goes to the owner |
+| "Selvi-ku nethili 5 kilo" | Missing rate and payment mode: parked, asked about in follow-up mode |
+| "Selvi 500 kuduthanga", then "sari" | Payment against dues, with its own read-back and confirmation |
+| "last entry cancel" | Reverses the last entry, including stock and dues |
+
+The screen shows what the agent heard, what it said, every tool call, the state
+of each entry and the reply latency in milliseconds.
 
 ## Docs
 
@@ -37,7 +63,9 @@ cannot mark its own read-back as spoken: `record_read_back` is not in the tool
 list, the runtime calls it once the audio for that turn has gone out.
 
 Confirmation policy: cash sales confirm on silence or the next entry, credit sales
-need a spoken "sari", and anything over the buyer's limit waits for the owner.
+need a spoken "sari", and anything over the buyer's limit or below the fish's
+base price waits for the owner. Payments against dues go through the same
+read-back and spoken confirmation.
 
 ## Layout
 
@@ -46,8 +74,11 @@ fincount/domain/models.py      data: SaleEntry, Buyer, StockItem, OwnerApproval,
 fincount/domain/rules.py       pure rules: credit decision, duplicates, aliases, read-back phrase
 fincount/domain/lifecycle.py   allowed transitions and the commit gate
 fincount/domain/store.py       store contract and the in-memory implementation
-fincount/tools/sales_tools.py  the functions the agent calls, each logged with its duration
-tests/                         30 tests, run in well under a second
+fincount/tools/sales_tools.py  the twelve functions the agent calls, each logged with its duration
+fincount/agent/                ADK agent, per-language prompt, the read-back observer
+fincount/api/                  FastAPI app, live WebSocket bridge, trader and owner pages
+fincount/harness/              noise mixing and field-accuracy scoring
+tests/                         73 tests, no microphone or credits needed, about a second
 ```
 
 ## First live test
@@ -113,8 +144,11 @@ No microphone needed, runs against the deployed server, repeatable.
    latency (end of audio to first reply byte, at the client) and per-field
    accuracy for buyer, fish, kilograms, rate and payment mode.
 
-## Next
+## Known limits and what is next
 
-1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.
-2. `harness/`: replay many recordings with market noise, report p50 and p95
-   latency and field accuracy.
+- Sales are kept in memory on one warm instance, so a redeploy clears the day.
+  A Firestore store with the same methods as `InMemoryStore` is the next step.
+- Recognition is reliable with the phone held close. At 10 dB signal-to-noise
+  and below it is not, see the [results](docs/latency-and-noise.md). The
+  read-back gate is what keeps a mis-heard number out of the ledger.
+- The pages have no sign-in; the prototype is a single shared stall.
