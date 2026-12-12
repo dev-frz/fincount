@@ -12,27 +12,51 @@ Message = dict | bytes
 
 
 class TurnClock:
-    """Latency = time from the trader's last heard words to the first reply audio."""
+    """Reply latency: from the moment the trader finished to the first reply audio.
+
+    "Finished" is the button release or a typed message when the client reports
+    one (`speech_ended`), otherwise the last transcribed words (`heard`).
+
+    The Live API ends a turn after a tool call and speaks the read-back in the
+    next one, so the start mark has to survive a turn that produced no audio.
+    It is cleared only once a reply has actually been spoken.
+    """
 
     def __init__(self, now=time.perf_counter) -> None:
         self._now = now
-        self._last_heard_at: float | None = None
+        self._finished_at: float | None = None
+        self._finish_is_explicit = False
         self._first_audio_at: float | None = None
 
+    def speech_ended(self) -> None:
+        """The client says the trader stopped: button released, or text sent."""
+        if self._first_audio_at is not None:
+            return  # a reply is already playing; this belongs to the next exchange
+        self._finished_at = self._now()
+        self._finish_is_explicit = True
+
     def heard(self) -> None:
-        self._last_heard_at = self._now()
+        """Transcribed words arrived. Used only when the client gave no explicit mark,
+        and never after the reply started, since transcripts can trail the audio."""
+        if self._finish_is_explicit or self._first_audio_at is not None:
+            return
+        self._finished_at = self._now()
 
     def reply_audio(self) -> None:
         if self._first_audio_at is None:
             self._first_audio_at = self._now()
 
     def latency_milliseconds(self) -> int | None:
-        if self._last_heard_at is None or self._first_audio_at is None:
+        if self._finished_at is None or self._first_audio_at is None:
             return None
-        return round((self._first_audio_at - self._last_heard_at) * 1000)
+        return round((self._first_audio_at - self._finished_at) * 1000)
 
-    def next_turn(self) -> None:
-        self._last_heard_at = None
+    def turn_completed(self) -> None:
+        """Start afresh only after a turn that spoke; a silent turn keeps the mark."""
+        if self._first_audio_at is None:
+            return
+        self._finished_at = None
+        self._finish_is_explicit = False
         self._first_audio_at = None
 
 
@@ -45,7 +69,7 @@ def translate(event: Event, clock: TurnClock) -> list[Message]:
         messages.append({"type": "interrupted"})
     if event.turn_complete:
         messages.append({"type": "turn_complete", "latency_ms": clock.latency_milliseconds()})
-        clock.next_turn()
+        clock.turn_completed()
     return messages
 
 

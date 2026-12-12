@@ -6,7 +6,7 @@ from fincount.api import app as api
 
 @pytest.fixture
 def client():
-    api.reset_state()
+    api.reset_state(with_pending_approval=False)
     return TestClient(api.app)
 
 
@@ -54,11 +54,12 @@ def test_entries_include_total_and_missing_fields(client):
     assert entry["missing_fields"] == ["rate_per_kilogram", "payment_mode"]
 
 
-def test_reset_clears_entries(client):
+def test_reset_clears_the_day_and_restores_the_seeded_approval(client):
     held_credit_sale()
     client.post("/api/reset")
-    assert client.get("/api/entries").json() == []
-    assert client.get("/api/actions").json() == []
+    assert [entry["buyer_name"] for entry in client.get("/api/entries").json()] == ["Raja"]
+    assert [approval["buyer_name"] for approval in client.get("/api/approvals").json()] == ["Raja"]
+    assert client.get("/api/summary").json()["dues"]["Kumar"] == 1900
 
 
 def test_settings_are_normalized_and_tools_share_one_store(client):
@@ -82,3 +83,49 @@ def test_owner_can_set_a_base_rate_over_http(client):
     assert client.get("/api/summary").json()["stock"]["sankara"]["base_rate"] == 400
     assert client.post("/api/stock/nope/base-rate", json={"base_rate": 1}).status_code == 404
     assert "base ₹/kg" in client.get("/owner").text
+
+
+def test_demo_starts_with_one_sale_waiting_for_the_owner(client):
+    api.reset_state()
+    [approval] = client.get("/api/approvals").json()
+    assert approval["buyer_name"] == "Raja"
+    assert approval["reasons"] == ["below_base_rate"]
+    [entry] = client.get("/api/entries").json()
+    assert entry["state"] == "held_for_approval"
+    summary = client.get("/api/summary").json()
+    assert summary["entries_committed"] == 0
+    assert summary["stock_left"]["vaaval"] == 25  # held, so nothing is written yet
+
+    approved = client.post(f"/api/approvals/{approval['approval_id']}", json={"approved": True}).json()
+    assert approved["state"] == "committed"
+    assert client.get("/api/summary").json()["stock_left"]["vaaval"] == 20
+
+
+def test_trader_page_shows_what_to_say_in_each_language(client):
+    page = client.get("/").text
+    assert 'id="examples"' in page
+    for phrase in ("Selvi akka-ku sankara 10 kilo, 380 rate, kadan", "Selvi ko sankara 10 kilo, 380 rate, udhaar",
+                   "Selvi, sankara 10 kilo at 380, credit"):
+        assert phrase in page
+
+
+def test_button_release_and_typed_text_start_the_latency_clock(client):
+    from fincount.api.live_bridge import TurnClock
+
+    class Queue:
+        def __init__(self): self.calls = []
+        def send_audio_stream_end(self): self.calls.append("end")
+        def send_content(self, content): self.calls.append(content.parts[0].text)
+
+    class Now:
+        value = 10.0
+        def __call__(self): return self.value
+
+    for payload, expected in (({"type": "end"}, "end"), ({"type": "text", "text": "sari"}, "sari")):
+        now, queue = Now(), Queue()
+        clock = TurnClock(now)
+        api._handle_text_message(payload, queue, clock)
+        now.value += 1.5
+        clock.reply_audio()
+        assert queue.calls == [expected]
+        assert clock.latency_milliseconds() == 1500

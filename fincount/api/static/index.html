@@ -42,6 +42,13 @@
   #sari { background:#2f6b4f; }
   #illa { background:#6b2f2f; }
   h2 { font-size:14px; color:var(--muted); margin:16px 0 0; font-weight:500; }
+  #examples { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  #examples summary { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; cursor:pointer; }
+  #examples ol { margin:8px 0 0; padding-left:20px; }
+  #examples li { margin:8px 0; font-size:15px; line-height:1.35; }
+  #examples li span { display:block; color:var(--muted); font-size:13px; }
+  #examples p { margin:10px 0 0; color:var(--muted); font-size:13px; }
+  #examples a { color:var(--hold); }
   #gear { background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; padding:4px 10px; font-size:13px; margin-right:10px; }
   #setup { position:fixed; inset:0; background:rgba(0,0,0,.75); display:none; align-items:flex-end; justify-content:center; z-index:10; }
   #setup.open { display:flex; }
@@ -84,6 +91,11 @@
     <div class="line"><div class="who">heard</div><div id="heard">hold the button and speak</div></div>
     <div class="line"><div class="who">said</div><div id="said">–</div></div>
   </div>
+  <details id="examples" open>
+    <summary>try saying (hold the green button, speak, release)</summary>
+    <ol id="examplelist"></ol>
+    <p>One sale is already waiting on the <a href="/owner">owner page</a>: approve or reject it there.</p>
+  </details>
   <h2>today</h2>
   <table><thead><tr><th>buyer</th><th>fish</th><th>kg</th><th>rate</th><th>pay</th><th>state</th></tr></thead><tbody id="entries"></tbody></table>
   <h2>action log</h2>
@@ -103,6 +115,30 @@
 <script>
 const INPUT_RATE = 16000, OUTPUT_RATE = 24000, CHUNK_MS = 100;
 const YES = { ta: "sari", hi: "haan", en: "yes" }, NO = { ta: "illa", hi: "nahi", en: "no" };
+// What a first-time visitor can say against the demo data: buyers Selvi, Kumar, Raja;
+// fish sankara, vanjaram, vaaval, nethili. One line per thing the agent can do.
+const EXAMPLES = {
+  ta: [["Selvi akka-ku sankara 10 kilo, 380 rate, kadan", "a credit sale; it is read back, then say sari"],
+       ["illa, 12 kilo", "after any read-back: corrects it, nothing is written yet"],
+       ["Kumar-ku vanjaram 2 kilo, 800 rate, kadan", "over Kumar's credit limit: goes to the owner"],
+       ["Selvi 500 kuduthanga", "a payment against her dues; then say sari"]],
+  hi: [["Selvi ko sankara 10 kilo, 380 rate, udhaar", "a credit sale; it is read back, then say haan"],
+       ["nahi, 12 kilo", "after any read-back: corrects it, nothing is written yet"],
+       ["Kumar ko vanjaram 2 kilo, 800 rate, udhaar", "over Kumar's credit limit: goes to the owner"],
+       ["Selvi ne 500 diya", "a payment against her dues; then say haan"]],
+  en: [["Selvi, sankara 10 kilo at 380, credit", "a credit sale; it is read back, then say yes"],
+       ["no, 12 kilo", "after any read-back: corrects it, nothing is written yet"],
+       ["Kumar, vanjaram 2 kilo at 800, credit", "over Kumar's credit limit: goes to the owner"],
+       ["Selvi paid 500", "a payment against her dues; then say yes"]],
+};
+function showExamples(lang) {
+  const list = document.getElementById("examplelist");
+  list.replaceChildren(...(EXAMPLES[lang] || EXAMPLES.ta).map(([phrase, effect]) => {
+    const item = document.createElement("li"), note = document.createElement("span");
+    item.textContent = `“${phrase}”`; note.textContent = effect; item.append(note);
+    return item;
+  }));
+}
 let socket, audioContext, mediaStream, processor, source, sending = false, playhead = 0, playing = [];
 const $ = id => document.getElementById(id);
 
@@ -112,6 +148,7 @@ function settings() {
 function applySettings(s) {
   $("sari").textContent = YES[s.lang]; $("illa").textContent = NO[s.lang];
   document.documentElement.lang = s.lang;
+  showExamples(s.lang);
 }
 function openSetup() {
   const s = settings() || { lang: "ta", confirm: "quick" };
@@ -234,6 +271,7 @@ $("followup").onclick = () => say("follow-up mode: ask me about the incomplete e
 $("summary").onclick = () => say("summary so far");
 $("sari").onclick = () => say($("sari").textContent);
 $("illa").onclick = () => say($("illa").textContent);
+showExamples((settings() || { lang: "ta" }).lang);
 connect();
 fetch("/api/entries").then(response => response.json()).then(render);
 </script>

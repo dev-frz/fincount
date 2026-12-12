@@ -41,6 +41,18 @@ def seeded_store() -> InMemoryStore:
     return store
 
 
+def seed_pending_approval(tools: SalesTools) -> dict:
+    """Demo data: one sale already waiting for the owner, so the approval flow can be
+    tried from the owner page before anyone has spoken. It goes through the same
+    tools as a spoken sale (draft, read-back, confirm), and stays held, not committed:
+    Raja's vaaval at 300 is below the base price of 400."""
+    proposed = tools.propose_sale(
+        buyer_name="Raja", fish_name="vaaval", kilograms=5, rate_per_kilogram=300, payment_mode="cash"
+    )
+    tools.record_read_back(proposed["entry_id"])
+    return tools.confirm_sale(proposed["entry_id"], explicit=True)
+
+
 CONFIRM_MODES = ("quick", "careful")  # quick: cash sales confirm on silence; careful: always say yes
 
 
@@ -52,9 +64,11 @@ class AppState:
     """One store shared by every connection; one agent and runner per trader language,
     built on first use, all writing to the same store."""
 
-    def __init__(self) -> None:
+    def __init__(self, with_pending_approval: bool = True) -> None:
         self.store = seeded_store()
         self.tools = SalesTools(self.store)
+        if with_pending_approval:
+            seed_pending_approval(self.tools)
         self._tools_by_language: dict[str, SalesTools] = {"ta": self.tools}
         self._runners: dict[str, InMemoryRunner] = {}
 
@@ -76,10 +90,10 @@ state = AppState()
 app = FastAPI(title="FinCount")
 
 
-def reset_state() -> None:
-    """Used by tests and by the demo reset button."""
+def reset_state(with_pending_approval: bool = True) -> None:
+    """Used by the demo reset button, and by tests (which start without the seeded approval)."""
     global state
-    state = AppState()
+    state = AppState(with_pending_approval=with_pending_approval)
 
 
 # ---- pages -------------------------------------------------------------------
@@ -212,8 +226,9 @@ async def trader_socket(socket: WebSocket, lang: str = "ta", confirm: str = "qui
         live_request_queue=queue,
         run_config=build_run_config(language=language),
     )
-    client_task = asyncio.create_task(_pump_client(socket, queue, silence))
-    model_task = asyncio.create_task(_pump_model(socket, events, silence, tools))
+    clock = TurnClock()
+    client_task = asyncio.create_task(_pump_client(socket, queue, silence, clock))
+    model_task = asyncio.create_task(_pump_model(socket, events, silence, tools, clock))
     done, pending = await asyncio.wait({client_task, model_task}, return_when=asyncio.FIRST_COMPLETED)
     for task in pending:
         task.cancel()
@@ -223,7 +238,7 @@ async def trader_socket(socket: WebSocket, lang: str = "ta", confirm: str = "qui
         _log_task_error(task)
 
 
-async def _pump_client(socket: WebSocket, queue: LiveRequestQueue, silence: SilenceConfirmer) -> None:
+async def _pump_client(socket: WebSocket, queue: LiveRequestQueue, silence: SilenceConfirmer, clock: TurnClock) -> None:
     try:
         while True:
             message = await socket.receive()
@@ -234,22 +249,25 @@ async def _pump_client(socket: WebSocket, queue: LiveRequestQueue, silence: Sile
                 queue.send_realtime(types.Blob(data=message["bytes"], mime_type=INPUT_AUDIO_MIME_TYPE))
                 continue
             if message.get("text"):
-                _handle_text_message(json.loads(message["text"]), queue)
+                _handle_text_message(json.loads(message["text"]), queue, clock)
     except WebSocketDisconnect:
         return
 
 
-def _handle_text_message(payload: dict, queue: LiveRequestQueue) -> None:
+def _handle_text_message(payload: dict, queue: LiveRequestQueue, clock: TurnClock) -> None:
+    """`end` is the button release, `text` a tapped or typed message. Both are the
+    moment the trader finished, which is where reply latency starts counting."""
     kind = payload.get("type")
     if kind == "end":
+        clock.speech_ended()
         queue.send_audio_stream_end()
     if kind == "text" and payload.get("text"):
+        clock.speech_ended()
         queue.send_content(types.Content(role="user", parts=[types.Part(text=payload["text"])]))
 
 
-async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer, tools: SalesTools) -> None:
+async def _pump_model(socket: WebSocket, events, silence: SilenceConfirmer, tools: SalesTools, clock: TurnClock) -> None:
     observer = ReadBackObserver(tools)
-    clock = TurnClock()
     async for event in events:
         if event.error_code or event.error_message:
             print(f"live error: {event.error_code} {event.error_message}")
