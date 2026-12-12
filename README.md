@@ -15,10 +15,18 @@ workflow automation): Gemini Live API on Vertex AI, a Python agent on the Agent
 Development Kit, FastAPI on Cloud Run, two plain web pages for the trader and
 the owner.
 
+| | |
+|---|---|
+| Try it | https://fincount-a6ef3f3w3a-el.a.run.app (trader page; the owner page is at `/owner`) |
+| Watch it | https://youtu.be/EkJw0nwNg0g (demo video, under two minutes) |
+| Read about it | [Submission brief and build journey](docs/submission.md) |
+
 ## What to say
 
-The demo starts with three buyers (Selvi, Kumar, Raja) and four fish (sankara,
-vanjaram, vaaval, nethili). Hold the green button, speak, release.
+The demo starts with three buyers (Selvi, Kumar, Raja), four fish (sankara,
+vanjaram, vaaval, nethili) and one sale already waiting on the owner page, so the
+approval can be tried before anyone speaks. The trader page lists these phrases in
+the language you pick. Hold the green button, speak, release.
 
 | Say | What happens |
 |---|---|
@@ -31,7 +39,8 @@ vanjaram, vaaval, nethili). Hold the green button, speak, release.
 | "last entry cancel" | Reverses the last entry, including stock and dues |
 
 The screen shows what the agent heard, what it said, every tool call, the state
-of each entry and the reply latency in milliseconds.
+of each entry and the reply latency in milliseconds, counted from the button
+release to the first reply audio.
 
 ## Docs
 
@@ -78,7 +87,7 @@ fincount/tools/sales_tools.py  the twelve functions the agent calls, each logged
 fincount/agent/                ADK agent, per-language prompt, the read-back observer
 fincount/api/                  FastAPI app, live WebSocket bridge, trader and owner pages
 fincount/harness/              noise mixing and field-accuracy scoring
-tests/                         73 tests, no microphone or credits needed, about a second
+tests/                         81 tests, no microphone or credits needed, about a second
 ```
 
 ## First live test
