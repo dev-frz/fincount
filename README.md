@@ -11,6 +11,7 @@ in around it.
 
 - [Architecture](docs/architecture.md): components and regions, the per-entry sequence, the commit gate, data model, tool contracts, latency budget
 - [Latency and noise results](docs/latency-and-noise.md): real Tamil clips under real market noise at 20, 10 and 0 dB
+- [Submission brief](docs/submission.md): the problem, the solution and the build journey
 - [Unit economics](docs/unit-economics.md): per-entry and per-morning cost, why hold-to-talk, margin at 999 rupees a month
 
 ## Run the tests
@@ -47,7 +48,8 @@ fincount/domain/rules.py       pure rules: credit decision, duplicates, aliases,
 fincount/domain/lifecycle.py   allowed transitions and the commit gate
 fincount/domain/store.py       store contract and the in-memory implementation
 fincount/tools/sales_tools.py  the functions the agent calls, each logged with its duration
-tests/                         30 tests, run in well under a second
+fincount/harness/              noise mixing and field-accuracy scoring for recorded clips
+tests/                         73 tests, run in about two seconds
 ```
 
 ## First live test
@@ -115,6 +117,5 @@ No microphone needed, runs against the deployed server, repeatable.
 
 ## Next
 
-1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`.
-2. `harness/`: replay many recordings with market noise, report p50 and p95
-   latency and field accuracy.
+1. `fincount/store/firestore_store.py`: same methods as `InMemoryStore`, so
+   sales survive an instance restart.
